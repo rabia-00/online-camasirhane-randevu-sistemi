@@ -16,10 +16,13 @@
   "prisma": {
     "seed": "tsx prisma/seed.ts"
   },
+  "overrides": {
+    "postcss": "8.5.23"
+  },
   "dependencies": {
     "@prisma/client": "^6.3.1",
     "bcryptjs": "^2.4.3",
-    "next": "15.1.6",
+    "next": "15.5.31",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
@@ -29,9 +32,9 @@
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
-    "eslint": "9.19.0",
-    "eslint-config-next": "15.1.6",
-    "postcss": "^8",
+    "eslint": "9.39.5",
+    "eslint-config-next": "15.5.31",
+    "postcss": "8.5.23",
     "prettier": "3.4.2",
     "prettier-plugin-tailwindcss": "0.6.11",
     "prisma": "^6.3.1",

@@ -12,11 +12,11 @@ Yurt, apart ve site ortak çamaşırhanelerindeki makine kullanımını adil, ç
 ## Teknoloji sürümleri
 
 - Node.js `22.13.0 LTS`, TypeScript `5.7.3`
-- Next.js `15.1.6`, React `19.0.0`
+- Next.js `15.5.31`, React `19.0.0`
 - Tailwind CSS `3.4.17`, Shadcn/UI CLI `2.3.0`, Lucide React `0.474.0`
-- PostgreSQL `17.2`, Prisma `6.3.1`
+- PostgreSQL `17.12`, Prisma `6.3.1`
 - Auth.js `5.0.0-beta.25`, Zod `3.24.1`, bcryptjs `2.4.3`
-- Vitest `3.0.4`, ESLint `9.19.0`, Prettier `3.4.2`
+- Vitest `3.0.4`, ESLint `9.39.5`, Prettier `3.4.2`
 
 ## Kurulum
 
