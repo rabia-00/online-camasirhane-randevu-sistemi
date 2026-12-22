@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { AppNavigation } from "@/components/app-navigation";
+import { ToastProvider } from "@/components/ui/toast-provider";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -25,9 +27,12 @@ export default function RootLayout({
   return (
     <html lang="tr">
       <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased`}
+        className={`${geistSans.variable} ${geistMono.variable} pb-[calc(4rem+env(safe-area-inset-bottom))] antialiased md:pb-0`}
       >
-        {children}
+        <ToastProvider>
+          <AppNavigation />
+          {children}
+        </ToastProvider>
       </body>
     </html>
   );

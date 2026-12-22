@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useActionState } from "react";
 
 import { loginAction } from "@/app/actions/auth";
+import { Button } from "@/components/ui/button";
 
 type FormState = { error?: string };
 const initialState: FormState = {};
@@ -16,22 +17,22 @@ export function LoginForm({ callbackUrl }: { callbackUrl?: string }) {
       {callbackUrl && (
         <input name="callbackUrl" type="hidden" value={callbackUrl} />
       )}
-      <label className="block text-sm font-medium text-slate-700">
+      <label className="block text-sm font-medium text-foreground">
         E-posta
         <input
           autoComplete="email"
-          className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-slate-950 outline-none focus:border-sky-600 focus:ring-2 focus:ring-sky-100"
+          className="mt-1.5 w-full rounded-md border border-input bg-background px-3 py-2.5 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
           name="email"
           required
           type="email"
         />
       </label>
 
-      <label className="block text-sm font-medium text-slate-700">
+      <label className="block text-sm font-medium text-foreground">
         Parola
         <input
           autoComplete="current-password"
-          className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-slate-950 outline-none focus:border-sky-600 focus:ring-2 focus:ring-sky-100"
+          className="mt-1.5 w-full rounded-md border border-input bg-background px-3 py-2.5 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
           name="password"
           required
           type="password"
@@ -39,20 +40,20 @@ export function LoginForm({ callbackUrl }: { callbackUrl?: string }) {
       </label>
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <label className="block text-sm font-medium text-slate-700">
+        <label className="block text-sm font-medium text-foreground">
           Blok
           <input
             autoComplete="address-line1"
-            className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-slate-950 outline-none focus:border-sky-600 focus:ring-2 focus:ring-sky-100"
+            className="mt-1.5 w-full rounded-md border border-input bg-background px-3 py-2.5 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
             name="blockNumber"
             required
           />
         </label>
-        <label className="block text-sm font-medium text-slate-700">
+        <label className="block text-sm font-medium text-foreground">
           Daire numarası
           <input
             autoComplete="address-line2"
-            className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-slate-950 outline-none focus:border-sky-600 focus:ring-2 focus:ring-sky-100"
+            className="mt-1.5 w-full rounded-md border border-input bg-background px-3 py-2.5 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
             name="apartmentNumber"
             required
           />
@@ -65,18 +66,18 @@ export function LoginForm({ callbackUrl }: { callbackUrl?: string }) {
         </p>
       )}
 
-      <button
-        className="w-full rounded-lg bg-sky-700 px-4 py-3 font-semibold text-white hover:bg-sky-800 focus:outline-none focus:ring-2 focus:ring-sky-600 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
+      <Button
+        className="w-full"
         disabled={isPending}
         type="submit"
       >
         {isPending ? "Giriş yapılıyor..." : "Giriş yap"}
-      </button>
+      </Button>
 
-      <p className="text-center text-sm text-slate-600">
+      <p className="text-center text-sm text-muted-foreground">
         Hesabınız yok mu?{" "}
         <Link
-          className="font-semibold text-sky-800 hover:underline"
+          className="font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           href="/register"
         >
           Kayıt olun
