@@ -1,0 +1,108 @@
+"use server";
+
+import { Prisma } from "@prisma/client";
+import bcrypt from "bcryptjs";
+import { AuthError } from "next-auth";
+import { redirect } from "next/navigation";
+
+import { signIn, signOut } from "@/auth";
+import { loginSchema, registrationSchema } from "@/lib/auth-schemas";
+import { prisma } from "@/lib/prisma";
+
+type ActionState = {
+  error?: string;
+};
+
+function getFormValue(formData: FormData, key: string) {
+  return formData.get(key);
+}
+
+function getSafeCallbackUrl(value: FormDataEntryValue | null) {
+  if (typeof value !== "string") {
+    return "/dashboard";
+  }
+
+  return /^\/(?:admin|dashboard)(?:\/|$)/.test(value) ? value : "/dashboard";
+}
+
+export async function loginAction(
+  _previousState: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const parsed = loginSchema.safeParse({
+    email: getFormValue(formData, "email"),
+    password: getFormValue(formData, "password"),
+    blockNumber: getFormValue(formData, "blockNumber"),
+    apartmentNumber: getFormValue(formData, "apartmentNumber"),
+  });
+
+  if (!parsed.success) {
+    return {
+      error: parsed.error.issues[0]?.message ?? "Bilgileri kontrol edin.",
+    };
+  }
+
+  try {
+    await signIn("credentials", {
+      ...parsed.data,
+      redirectTo: getSafeCallbackUrl(getFormValue(formData, "callbackUrl")),
+    });
+  } catch (error) {
+    if (error instanceof AuthError) {
+      return {
+        error: "Giriş başarısız. Bilgilerinizi kontrol edip tekrar deneyin.",
+      };
+    }
+
+    throw error;
+  }
+
+  return {};
+}
+
+export async function registerAction(
+  _previousState: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const parsed = registrationSchema.safeParse({
+    fullName: getFormValue(formData, "fullName"),
+    email: getFormValue(formData, "email"),
+    password: getFormValue(formData, "password"),
+    blockNumber: getFormValue(formData, "blockNumber"),
+    apartmentNumber: getFormValue(formData, "apartmentNumber"),
+  });
+
+  if (!parsed.success) {
+    return {
+      error: parsed.error.issues[0]?.message ?? "Bilgileri kontrol edin.",
+    };
+  }
+
+  const { password, ...userData } = parsed.data;
+  const passwordHash = await bcrypt.hash(password, 12);
+
+  try {
+    await prisma.user.create({
+      data: {
+        ...userData,
+        passwordHash,
+        role: "RESIDENT",
+      },
+    });
+  } catch (error) {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === "P2002"
+    ) {
+      return { error: "Bu e-posta adresi zaten kayıtlı." };
+    }
+
+    throw error;
+  }
+
+  redirect("/login?registered=1");
+}
+
+export async function logoutAction() {
+  await signOut({ redirectTo: "/login" });
+}

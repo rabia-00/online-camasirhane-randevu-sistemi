@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 export default function Home() {
   return (
     <main className="flex min-h-screen items-center justify-center px-6">
@@ -12,6 +14,20 @@ export default function Home() {
           Makinelerin uygun saatlerini gör, randevunu al ve yıkama süresini
           verimli kullan.
         </p>
+        <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row">
+          <Link
+            className="rounded-lg bg-sky-700 px-5 py-3 font-semibold text-white hover:bg-sky-800"
+            href="/login"
+          >
+            Giriş yap
+          </Link>
+          <Link
+            className="rounded-lg border border-slate-300 px-5 py-3 font-semibold text-slate-700 hover:bg-slate-50"
+            href="/register"
+          >
+            Sakin kaydı oluştur
+          </Link>
+        </div>
       </section>
     </main>
   );

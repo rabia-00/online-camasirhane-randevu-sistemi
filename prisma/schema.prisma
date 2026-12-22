@@ -53,6 +53,16 @@ model User {
   @@index([email])
 }
 
+model LoginAttempt {
+  emailKey        String   @id
+  attempts        Int      @default(0)
+  windowStartedAt DateTime @default(now())
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([windowStartedAt])
+}
+
 model Machine {
   id                 String              @id @default(cuid())
   code               String              @unique
