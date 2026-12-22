@@ -9,12 +9,12 @@
 - [x] Makine bilgilerini düzenleme, program süresi tanımlama ve makine durumunu (`ACTIVE`, `MAINTENANCE`, `OUT_OF_ORDER`) güncelleme işlevlerini yaz.
 - [x] Makine bakıma alındığında ilgili tarih aralığındaki mevcut aktif rezervasyonları tespit eden uyarı mekanizmasını ekle.
 - [x] Sakinlerin tüm makineleri kapasite, program süresi ve anlık durumlarıyla listeleyebileceği envanter ekranını oluştur.
-- [ ] Envanter CRUD işlemlerini yerel ortamda test edip GitHub'a kaydet.
+- [x] Envanter CRUD işlemlerini yerel ortamda test edip GitHub'a kaydet.
 
 ## Tamamlanma ölçütü
 
-- [ ] Bu fazdaki tüm görevler tamamlandı.
-- [ ] İlgili akışlar yerel ortamda doğrulandı.
+- [x] Bu fazdaki tüm görevler tamamlandı.
+- [x] İlgili akışlar yerel ortamda doğrulandı.
 - [x] `npm run lint` ve/veya ilgili testler başarıyla çalıştı.
 - [x] Değişiklikler GitHub'a commit/push edildi.
 - [x] Sonraki faza geçmeden önce mevcut fazın özeti ve değişen dosyalar kaydedildi.
@@ -22,8 +22,9 @@
 ## Faz özeti ve doğrulama
 
 Makine ekleme, düzenleme, silme, durum yönetimi ve sakin envanter ekranı uygulandı.
-Bakım aralığına denk gelen onaylı randevular yöneticiye listelenir; randevu geçmişi
-olan makinenin silinmesi engellenir.
+Bakım aralığına denk gelen onaylı randevular yöneticiye listelenir. Randevu geçmişi
+olan makinenin silinmesi engellenir; silme kontrolü ve işlemi transaction içinde
+koşullu olarak yürütülür.
 
 Değişen ve oluşturulan dosyalar:
 
@@ -42,15 +43,14 @@ Doğrulamalar:
 - `tsc --noEmit` — başarılı.
 - `npm run build` — başarılı.
 - `prisma validate` — başarılı.
+- `prisma migrate status` — üç migrasyon da yerel veritabanına uygulanmış.
+- `npm run prisma:seed` — başarılı.
 - Makine Zod şema kontrolleri (geçerli oluşturma, geçersiz kapasite, eksik/ters bakım aralığı) — başarılı.
+- Yerel CRUD entegrasyon kontrolleri — makine oluşturma/güncelleme, bakım aralığına denk gelen ve gelmeyen randevular, rezervasyon varken silme engeli ve rezervasyonsuz silme başarılı.
 - `git diff --check` — başarılı.
 
-Yerel CRUD ve bakım çakışması entegrasyon testleri henüz yapılamadı: PostgreSQL
-`localhost:5432` üzerinde çalışıyor, ancak `.env` içindeki `DATABASE_URL` kimlik
-bilgileri reddediliyor ve Prisma `migrate status` P1000 veriyor. Bu nedenle Faz 5
-tamamlanma ölçütleri ve yerel CRUD görevi doğrulanana kadar işaretlenmedi.
-Değişiklikler GitHub'a push edildi; geçerli yerel veritabanı kimlik bilgileri ve
-entegrasyon doğrulaması Faz 5'te kalan tek engeldir.
+Yerel PostgreSQL bağlantısı doğrulandı; gerekli veritabanı oluşturulup mevcut
+migrasyonlar uygulandı. Testlerde oluşturulan geçici makine ve randevular temizlendi.
 
 ## AI oturum talimatı
 
