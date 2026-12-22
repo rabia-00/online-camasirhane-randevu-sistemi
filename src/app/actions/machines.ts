@@ -162,26 +162,41 @@ export async function deleteMachineAction(
     return { error: "Silinecek makine bilgisi geçersiz." };
   }
 
-  const reservationCount = await prisma.reservation.count({
-    where: { machineId: id },
+  const deletion = await prisma.$transaction(async (transaction) => {
+    const result = await transaction.machine.deleteMany({
+      where: {
+        id,
+        reservations: { none: {} },
+      },
+    });
+
+    if (result.count > 0) {
+      return "deleted" as const;
+    }
+
+    const machine = await transaction.machine.findUnique({
+      where: { id },
+      select: {
+        _count: { select: { reservations: true } },
+      },
+    });
+
+    if (!machine) {
+      return "missing" as const;
+    }
+
+    return machine._count.reservations > 0 ? "has-reservations" : "missing";
   });
-  if (reservationCount > 0) {
+
+  if (deletion === "has-reservations") {
     return {
       error:
         "Bu makineye bağlı randevular bulunduğu için silinemez. Randevu geçmişini korumak için makineyi pasif duruma alın.",
     };
   }
 
-  try {
-    await prisma.machine.delete({ where: { id } });
-  } catch (error) {
-    if (
-      error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === "P2025"
-    ) {
-      return { error: "Silinecek makine bulunamadı." };
-    }
-    throw error;
+  if (deletion === "missing") {
+    return { error: "Silinecek makine bulunamadı." };
   }
 
   refreshInventory();
