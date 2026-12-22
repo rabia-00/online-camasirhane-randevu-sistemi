@@ -45,11 +45,12 @@ Doğrulamalar:
 - Makine Zod şema kontrolleri (geçerli oluşturma, geçersiz kapasite, eksik/ters bakım aralığı) — başarılı.
 - `git diff --check` — başarılı.
 
-Yerel CRUD ve bakım çakışması entegrasyon testleri henüz yapılamadı: `.env` içindeki
-yerel PostgreSQL adresinde (`localhost:5432`) çalışan bir veritabanı bulunmadığından
-Prisma `migrate status` P1001 bağlantı hatası verdi. Bu nedenle Faz 5 tamamlanma
-ölçütleri ve yerel CRUD görevi doğrulanana kadar işaretlenmedi. Değişiklikler GitHub'a
-push edildi; yerel veritabanı entegrasyon doğrulaması Faz 5'te kalan tek engeldir.
+Yerel CRUD ve bakım çakışması entegrasyon testleri henüz yapılamadı: PostgreSQL
+`localhost:5432` üzerinde çalışıyor, ancak `.env` içindeki `DATABASE_URL` kimlik
+bilgileri reddediliyor ve Prisma `migrate status` P1000 veriyor. Bu nedenle Faz 5
+tamamlanma ölçütleri ve yerel CRUD görevi doğrulanana kadar işaretlenmedi.
+Değişiklikler GitHub'a push edildi; geçerli yerel veritabanı kimlik bilgileri ve
+entegrasyon doğrulaması Faz 5'te kalan tek engeldir.
 
 ## AI oturum talimatı
 
