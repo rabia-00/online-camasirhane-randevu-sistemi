@@ -7,6 +7,7 @@ import {
   getAvailabilityWeekBounds,
   LAUNDRY_SCHEDULE,
 } from "@/lib/availability";
+import { NotificationType } from "@prisma/client";
 import {
   canCancelReservation,
   canCheckInReservation,
@@ -168,6 +169,8 @@ export async function createReservation(
             type: true,
             status: true,
             durationMinutes: true,
+            name: true,
+            code: true,
           },
         });
 
@@ -251,6 +254,21 @@ export async function createReservation(
             checkInCode: await generateCheckInCode(transaction),
           },
           select: { id: true },
+        });
+        const startLabel = new Intl.DateTimeFormat("tr-TR", {
+          dateStyle: "medium",
+          timeStyle: "short",
+          timeZone: LAUNDRY_SCHEDULE.timeZone,
+        }).format(startTime);
+        await transaction.notification.create({
+          data: {
+            userId,
+            reservationId: reservation.id,
+            type: NotificationType.RESERVATION_CONFIRMED,
+            eventKey: `${reservation.id}:RESERVATION_CONFIRMED`,
+            title: "Randevunuz onaylandı",
+            message: `${machine.name} (${machine.code}) için ${startLabel} randevunuz oluşturuldu.`,
+          },
         });
 
         return { success: true, reservationId: reservation.id };

@@ -19,6 +19,12 @@ import {
   createMaintenanceReport,
   updateMaintenanceReportStatus,
 } from "@/lib/maintenance";
+import {
+  getNotificationPage,
+  markAllNotificationsAsRead,
+  markNotificationAsRead,
+  processReservationNotifications,
+} from "@/lib/notifications";
 import { reservationRequestSchema } from "@/lib/reservation-schemas";
 
 const prisma = new PrismaClient();
@@ -569,6 +575,146 @@ test("cancels a critical-report booking with a notice when no alternative machin
   });
   assert.equal(reservation.status, "CANCELLED");
   assert.match(reservation.maintenanceNotice ?? "", /iptal edildi/);
+  assert.equal(
+    await prisma.notification.count({
+      where: {
+        reservationId: booking.reservationId,
+        userId: fixtures.users[0].id,
+        type: "MAINTENANCE_CANCELLATION",
+      },
+    }),
+    1,
+  );
+});
+
+test("creates idempotent reservation notifications with scoped read actions and keyset pagination", async (t) => {
+  const fixtures = await createFixtures({ userCount: 2 });
+  t.after(() => fixtures.cleanup());
+
+  const booking = await createReservation(
+    fixtures.users[0].id,
+    request(fixtures.washers[0].id, fixtures.date, 120),
+  );
+  assert.equal(booking.success, true);
+  if (!booking.success) return;
+
+  const confirmation = await prisma.notification.findFirstOrThrow({
+    where: {
+      reservationId: booking.reservationId,
+      type: "RESERVATION_CONFIRMED",
+    },
+  });
+  assert.equal(confirmation.userId, fixtures.users[0].id);
+
+  const reservation = await prisma.reservation.findUniqueOrThrow({
+    where: { id: booking.reservationId },
+    select: { startTime: true },
+  });
+  const reminderTime = new Date(reservation.startTime.getTime() - 15 * 60_000);
+  const reminderCandidates = await prisma.reservation.findMany({
+    where: {
+      id: booking.reservationId,
+      status: "CONFIRMED",
+      checkedInAt: null,
+      startTime: {
+        gt: reminderTime,
+        lte: new Date(reminderTime.getTime() + 15 * 60_000),
+      },
+    },
+    select: { id: true },
+  });
+  assert.equal(reminderCandidates.length, 1);
+  assert.deepEqual(await processReservationNotifications(reminderTime), {
+    remindersCreated: 1,
+    completionsCreated: 0,
+  });
+  assert.deepEqual(await processReservationNotifications(reminderTime), {
+    remindersCreated: 0,
+    completionsCreated: 0,
+  });
+
+  const syntheticNotifications = Array.from({ length: 21 }, (_, index) => ({
+    userId: fixtures.users[0].id,
+    type: "RESERVATION_CONFIRMED" as const,
+    eventKey: `pagination-test:${fixtures.users[0].id}:${index}`,
+    title: `Sayfalama bildirimi ${index}`,
+    message: "Sayfalama doğrulaması.",
+  }));
+  await prisma.notification.createMany({ data: syntheticNotifications });
+
+  const firstPage = await getNotificationPage(fixtures.users[0].id);
+  assert.equal(firstPage.notifications.length, 20);
+  assert.notEqual(firstPage.nextCursor, null);
+  const secondPage = await getNotificationPage(fixtures.users[0].id, {
+    id: firstPage.nextCursor!.id,
+    createdAt: new Date(firstPage.nextCursor!.createdAt),
+  });
+  assert.equal(secondPage.notifications.length, 3);
+  assert.equal(
+    new Set([
+      ...firstPage.notifications.map(({ id }) => id),
+      ...secondPage.notifications.map(({ id }) => id),
+    ]).size,
+    23,
+  );
+
+  const targetNotification = firstPage.notifications[0];
+  assert.equal(
+    (await markNotificationAsRead(fixtures.users[1].id, targetNotification.id))
+      .count,
+    0,
+  );
+  assert.equal(
+    (await markNotificationAsRead(fixtures.users[0].id, targetNotification.id))
+      .count,
+    1,
+  );
+  assert.equal(
+    (await markAllNotificationsAsRead(fixtures.users[0].id)).count,
+    22,
+  );
+  assert.equal(
+    await prisma.notification.count({
+      where: { userId: fixtures.users[0].id, readAt: null },
+    }),
+    0,
+  );
+
+  const completedAt = new Date();
+  await prisma.reservation.update({
+    where: { id: booking.reservationId },
+    data: {
+      startTime: new Date(completedAt.getTime() - 90 * 60_000),
+      endTime: new Date(completedAt.getTime() - 30 * 60_000),
+      checkedInAt: new Date(completedAt.getTime() - 90 * 60_000),
+    },
+  });
+  assert.deepEqual(await processReservationNotifications(completedAt), {
+    remindersCreated: 0,
+    completionsCreated: 1,
+  });
+  assert.deepEqual(await processReservationNotifications(completedAt), {
+    remindersCreated: 0,
+    completionsCreated: 0,
+  });
+  assert.equal(
+    (
+      await prisma.reservation.findUniqueOrThrow({
+        where: { id: booking.reservationId },
+        select: { status: true },
+      })
+    ).status,
+    "COMPLETED",
+  );
+  assert.equal(
+    await prisma.notification.count({
+      where: {
+        reservationId: booking.reservationId,
+        type: "WASHING_COMPLETED",
+      },
+    }),
+    1,
+  );
 });
 
 test.after(async () => {

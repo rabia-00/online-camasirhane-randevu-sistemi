@@ -49,6 +49,13 @@ enum MaintenanceSeverity {
   CRITICAL
 }
 
+enum NotificationType {
+  RESERVATION_CONFIRMED
+  RESERVATION_REMINDER
+  WASHING_COMPLETED
+  MAINTENANCE_CANCELLATION
+}
+
 model User {
   id                 String              @id @default(cuid())
   fullName           String
@@ -61,6 +68,7 @@ model User {
   penaltyUntil       DateTime?
   reservations       Reservation[]
   maintenanceReports MaintenanceReport[]
+  notifications      Notification[]
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @updatedAt
 
@@ -105,12 +113,30 @@ model Reservation {
   maintenanceNotice String?
   user              User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   machine           Machine           @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  notifications     Notification[]
   createdAt         DateTime          @default(now())
   updatedAt         DateTime          @updatedAt
 
   @@index([machineId, startTime, endTime])
   @@index([status, startTime])
   @@index([userId, status])
+}
+
+model Notification {
+  id            String           @id @default(cuid())
+  userId        String
+  reservationId String?
+  type          NotificationType
+  eventKey      String           @unique
+  title         String
+  message       String
+  readAt        DateTime?
+  user          User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reservation   Reservation?     @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+  createdAt     DateTime         @default(now())
+
+  @@index([userId, createdAt, id])
+  @@index([userId, readAt])
 }
 
 model MaintenanceReport {

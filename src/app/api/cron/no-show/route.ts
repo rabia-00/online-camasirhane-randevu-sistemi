@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 
 import { processNoShowReservations } from "@/lib/reservations";
+import { processReservationNotifications } from "@/lib/notifications";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -26,6 +27,12 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
   }
 
-  const result = await processNoShowReservations();
-  return NextResponse.json(result);
+  const [noShowResult, notificationResult] = await Promise.all([
+    processNoShowReservations(),
+    processReservationNotifications(),
+  ]);
+  return NextResponse.json({
+    noShow: noShowResult,
+    notifications: notificationResult,
+  });
 }

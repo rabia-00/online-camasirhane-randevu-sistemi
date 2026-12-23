@@ -1,6 +1,7 @@
 import { LAUNDRY_SCHEDULE } from "@/lib/availability";
 import type { MaintenanceReportRequest } from "@/lib/maintenance-schemas";
 import { prisma } from "@/lib/prisma";
+import { NotificationType } from "@prisma/client";
 
 export type CreateMaintenanceReportResult =
   | {
@@ -99,6 +100,7 @@ export async function createMaintenanceReport(
       },
       select: {
         id: true,
+        userId: true,
         startTime: true,
         endTime: true,
       },
@@ -165,6 +167,14 @@ export async function createMaintenanceReport(
     }
     let relocatedReservations = 0;
     let cancelledReservations = 0;
+    const cancellationNotifications: {
+      userId: string;
+      reservationId: string;
+      type: NotificationType;
+      eventKey: string;
+      title: string;
+      message: string;
+    }[] = [];
 
     for (const reservation of affectedReservations) {
       const alternative = alternatives.find(
@@ -188,6 +198,15 @@ export async function createMaintenanceReport(
               "Makine arızası nedeniyle randevunuz iptal edildi. Uygun başka bir makine için yeni randevu oluşturabilirsiniz.",
           },
         });
+        cancellationNotifications.push({
+          userId: reservation.userId,
+          reservationId: reservation.id,
+          type: NotificationType.MAINTENANCE_CANCELLATION,
+          eventKey: `${reservation.id}:MAINTENANCE_CANCELLATION`,
+          title: "Arıza nedeniyle randevu iptal edildi",
+          message:
+            "Makine arızası nedeniyle randevunuz iptal edildi. Uygun başka bir makine için yeni randevu oluşturabilirsiniz.",
+        });
         cancelledReservations += 1;
         continue;
       }
@@ -204,6 +223,13 @@ export async function createMaintenanceReport(
         endTime: reservation.endTime,
       });
       relocatedReservations += 1;
+    }
+
+    if (cancellationNotifications.length > 0) {
+      await transaction.notification.createMany({
+        data: cancellationNotifications,
+        skipDuplicates: true,
+      });
     }
 
     return {
