@@ -57,6 +57,10 @@ export default async function MyReservationsPage({
       success: "Randevunuz iptal edildi ve haftalık kotanız iade edildi.",
     },
     "invalid-reservation": { error: "Randevu seçimi geçersiz." },
+    "rate-limited": {
+      error:
+        "Çok fazla işlem denemesi yapıldı. Lütfen daha sonra tekrar deneyin.",
+    },
     RESERVATION_NOT_FOUND: { error: "Randevu bulunamadı." },
     RESERVATION_NOT_CANCELLABLE: {
       error: "Bu randevu artık iptal edilemez.",

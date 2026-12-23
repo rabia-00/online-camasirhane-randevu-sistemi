@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { MachineType, PrismaClient, Role } from "@prisma/client";
@@ -26,6 +26,7 @@ import {
   processReservationNotifications,
 } from "@/lib/notifications";
 import { reservationRequestSchema } from "@/lib/reservation-schemas";
+import { consumeRateLimit } from "@/lib/rate-limit";
 
 const prisma = new PrismaClient();
 
@@ -115,6 +116,25 @@ function request(machineId: string, date: string, minutesAfterOpening: number) {
   ).toISOString();
   return reservationRequestSchema.parse({ machineId, date, startTime });
 }
+
+test("enforces the rate limit window atomically and resets expired windows", async (t) => {
+  const scope = `phase14:test:${randomUUID()}`;
+  const identifier = randomUUID();
+  const emailKey = createHash("sha256")
+    .update(`${scope}:${identifier}`)
+    .digest("hex");
+  t.after(() => prisma.loginAttempt.deleteMany({ where: { emailKey } }));
+
+  assert.equal(await consumeRateLimit(scope, identifier, 2, 60_000), true);
+  assert.equal(await consumeRateLimit(scope, identifier, 2, 60_000), true);
+  assert.equal(await consumeRateLimit(scope, identifier, 2, 60_000), false);
+
+  await prisma.loginAttempt.update({
+    where: { emailKey },
+    data: { windowStartedAt: new Date(Date.now() - 2 * 60_000) },
+  });
+  assert.equal(await consumeRateLimit(scope, identifier, 2, 60_000), true);
+});
 
 test("allows only one of concurrent requests for the same machine and slot", async (t) => {
   const fixtures = await createFixtures({ userCount: 2 });

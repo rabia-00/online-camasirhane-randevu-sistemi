@@ -12,6 +12,7 @@ import {
   canCancelReservation,
   canCheckInReservation,
   CHECK_IN_GRACE_PERIOD_MILLISECONDS,
+  hasReachedWeeklyQuota,
   NO_SHOW_LOOKBACK_MILLISECONDS,
   NO_SHOW_PENALTY_MILLISECONDS,
 } from "@/lib/reservation-policy";
@@ -241,7 +242,7 @@ export async function createReservation(
           },
         });
 
-        if (weeklyReservations >= user.weeklyQuota) {
+        if (hasReachedWeeklyQuota(weeklyReservations, user.weeklyQuota)) {
           return { success: false, reason: "WEEKLY_QUOTA" };
         }
 

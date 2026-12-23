@@ -1,10 +1,12 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { auth } from "@/auth";
 import { invalidateAdminDashboardData } from "@/lib/admin-analytics";
+import { consumeUserAndIpRateLimit, getClientIp } from "@/lib/rate-limit";
 import {
   checkInRequestSchema,
   reservationRequestSchema,
@@ -52,6 +54,18 @@ export async function createReservationAction(formData: FormData) {
     redirectWithResult(date, `invalid-${invalidField}`);
   }
 
+  const allowed = await consumeUserAndIpRateLimit({
+    action: "reservation:create",
+    userId: session.user.id,
+    ip: getClientIp(await headers()),
+    userLimit: 5,
+    ipLimit: 20,
+    windowMilliseconds: 15 * 60_000,
+  });
+  if (!allowed) {
+    redirectWithResult(date, "rate-limited");
+  }
+
   const result = await createReservation(session.user.id, parsed.data);
 
   if (!result.success) {
@@ -80,6 +94,18 @@ export async function cancelReservationAction(formData: FormData) {
     redirect("/my-reservations?result=invalid-reservation");
   }
 
+  const allowed = await consumeUserAndIpRateLimit({
+    action: "reservation:cancel",
+    userId: session.user.id,
+    ip: getClientIp(await headers()),
+    userLimit: 10,
+    ipLimit: 30,
+    windowMilliseconds: 15 * 60_000,
+  });
+  if (!allowed) {
+    redirect("/my-reservations?result=rate-limited");
+  }
+
   const result = await cancelReservation(session.user.id, reservationId);
   if (!result.success) {
     redirect(`/my-reservations?result=${result.reason}`);
@@ -103,6 +129,18 @@ export async function checkInReservationAction(formData: FormData) {
   });
   if (!parsed.success) {
     redirect("/my-reservations?result=invalid-check-in");
+  }
+
+  const allowed = await consumeUserAndIpRateLimit({
+    action: "reservation:check-in",
+    userId: session.user.id,
+    ip: getClientIp(await headers()),
+    userLimit: 10,
+    ipLimit: 30,
+    windowMilliseconds: 15 * 60_000,
+  });
+  if (!allowed) {
+    redirect("/my-reservations?result=rate-limited");
   }
 
   const result = await checkInReservation(

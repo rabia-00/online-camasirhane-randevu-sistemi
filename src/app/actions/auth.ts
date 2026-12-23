@@ -3,11 +3,13 @@
 import { Prisma } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { AuthError } from "next-auth";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { signIn, signOut } from "@/auth";
 import { loginSchema, registrationSchema } from "@/lib/auth-schemas";
 import { prisma } from "@/lib/prisma";
+import { consumeRateLimit, getClientIp } from "@/lib/rate-limit";
 
 type ActionState = {
   error?: string;
@@ -75,6 +77,20 @@ export async function registerAction(
   if (!parsed.success) {
     return {
       error: parsed.error.issues[0]?.message ?? "Bilgileri kontrol edin.",
+    };
+  }
+
+  const clientIp = getClientIp(await headers());
+  const registrationLimits = await Promise.all([
+    consumeRateLimit("registration:email", parsed.data.email, 3, 60 * 60_000),
+    clientIp
+      ? consumeRateLimit("registration:ip", clientIp, 5, 60 * 60_000)
+      : Promise.resolve(true),
+  ]);
+  if (registrationLimits.some((allowed) => !allowed)) {
+    return {
+      error:
+        "Çok fazla kayıt denemesi yapıldı. Lütfen daha sonra tekrar deneyin.",
     };
   }
 

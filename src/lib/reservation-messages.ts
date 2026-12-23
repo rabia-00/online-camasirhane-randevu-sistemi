@@ -14,6 +14,8 @@ const validationMessages = {
   "invalid-machine": "Makine seçimi geçersiz. Lütfen uygun bir makine seçin.",
   "invalid-date": "Randevu tarihi geçersiz. Lütfen geçerli bir tarih seçin.",
   "invalid-time": "Randevu saati geçersiz. Lütfen saati yeniden seçin.",
+  "rate-limited":
+    "Çok fazla işlem denemesi yapıldı. Lütfen daha sonra tekrar deneyin.",
 } as const;
 
 export function getReservationResultMessage(result: string | undefined) {

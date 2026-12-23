@@ -22,6 +22,13 @@ export function isNoShowDue(startTime: Date, now: Date) {
   );
 }
 
+export function hasReachedWeeklyQuota(
+  reservationCount: number,
+  weeklyQuota: number,
+) {
+  return reservationCount >= weeklyQuota;
+}
+
 export function hasReachedNoShowPenaltyThreshold(
   noShowStartTimes: readonly Date[],
   now: Date,

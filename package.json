@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint .",
     "test": "tsx --test src/lib/admin-analytics.test.ts src/lib/availability.test.ts src/lib/reservation-policy.test.ts src/lib/reservation-schemas.test.ts",
+    "test:unit": "vitest run src/lib/phase-14.test.ts",
     "test:integration": "node --env-file=.env --import tsx --test src/lib/reservations.integration.test.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -52,6 +53,7 @@
     "prisma": "^6.3.1",
     "tailwindcss": "3.4.17",
     "tsx": "^4.23.16",
-    "typescript": "5.7.3"
+    "typescript": "5.7.3",
+    "vitest": "4.1.12"
   }
 }
