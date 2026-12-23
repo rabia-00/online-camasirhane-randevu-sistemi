@@ -3,12 +3,84 @@ import test from "node:test";
 
 import {
   calculateMachineAvailability,
+  findNextAvailableSlot,
   getAvailabilityDayBounds,
   getAvailabilityTimeBounds,
   getAvailabilityWeekBounds,
 } from "@/lib/availability";
 
 const date = "2026-12-24";
+
+test("recommends the earliest available dryer slot at or after washer completion", () => {
+  const machines = [
+    {
+      code: "D-02",
+      slots: calculateMachineAvailability({
+        date,
+        durationMinutes: 30,
+        now: new Date("2026-12-23T00:00:00.000Z"),
+        reservations: [],
+      }),
+    },
+    {
+      code: "D-01",
+      slots: calculateMachineAvailability({
+        date,
+        durationMinutes: 30,
+        now: new Date("2026-12-23T00:00:00.000Z"),
+        reservations: [],
+      }),
+    },
+  ];
+  const recommendation = findNextAvailableSlot(
+    machines,
+    new Date("2026-12-24T05:10:00.000Z"),
+  );
+
+  assert.equal(
+    recommendation?.slot.startTime.toISOString(),
+    "2026-12-24T05:15:00.000Z",
+  );
+  assert.equal(recommendation?.machine.code, "D-01");
+});
+
+test("does not recommend an occupied or past dryer slot", () => {
+  const machines = [
+    {
+      code: "D-01",
+      slots: calculateMachineAvailability({
+        date,
+        durationMinutes: 60,
+        now: new Date("2026-12-24T04:30:00.000Z"),
+        reservations: [
+          {
+            startTime: new Date("2026-12-24T05:00:00.000Z"),
+            endTime: new Date("2026-12-24T06:00:00.000Z"),
+          },
+        ],
+      }),
+    },
+  ];
+  const recommendation = findNextAvailableSlot(
+    machines,
+    new Date("2026-12-24T05:00:00.000Z"),
+  );
+
+  assert.equal(
+    recommendation?.slot.startTime.toISOString(),
+    "2026-12-24T06:15:00.000Z",
+  );
+});
+
+test("returns no dryer recommendation when no eligible slot exists", () => {
+  assert.equal(
+    findNextAvailableSlot(
+      [{ code: "D-01", slots: [] }],
+      new Date("2026-12-24T05:00:00.000Z"),
+    ),
+    undefined,
+  );
+});
 
 test("generates local workday slots and omits programs ending after closing", () => {
   const slots = calculateMachineAvailability({

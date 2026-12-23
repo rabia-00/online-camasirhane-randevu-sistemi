@@ -19,6 +19,26 @@ export type AvailabilitySlot = {
   disabled: boolean;
 };
 
+export function findNextAvailableSlot<
+  T extends { code: string; slots: AvailabilitySlot[] },
+>(machines: readonly T[], availableAfter: Date) {
+  const candidates = machines.flatMap((machine) =>
+    machine.slots
+      .filter(
+        (slot) =>
+          !slot.disabled &&
+          slot.startTime.getTime() >= availableAfter.getTime(),
+      )
+      .map((slot) => ({ machine, slot })),
+  );
+  candidates.sort(
+    (first, second) =>
+      first.slot.startTime.getTime() - second.slot.startTime.getTime() ||
+      first.machine.code.localeCompare(second.machine.code),
+  );
+  return candidates[0];
+}
+
 type ReservationInterval = {
   startTime: Date;
   endTime: Date;

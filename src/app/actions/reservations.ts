@@ -7,10 +7,16 @@ import { auth } from "@/auth";
 import { reservationRequestSchema } from "@/lib/reservation-schemas";
 import { createReservation } from "@/lib/reservations";
 
-function redirectWithResult(date: string, result: string): never {
-  redirect(
-    `/reservations?date=${encodeURIComponent(date)}&result=${encodeURIComponent(result)}`,
-  );
+function redirectWithResult(
+  date: string,
+  result: string,
+  reservationId?: string,
+): never {
+  const params = new URLSearchParams({ date, result });
+  if (reservationId) {
+    params.set("reservation", reservationId);
+  }
+  redirect(`/reservations?${params.toString()}`);
 }
 
 export async function createReservationAction(formData: FormData) {
@@ -46,5 +52,5 @@ export async function createReservationAction(formData: FormData) {
 
   revalidatePath("/reservations");
   revalidatePath("/dashboard");
-  redirectWithResult(date, "created");
+  redirectWithResult(date, "created", result.reservationId);
 }
