@@ -27,6 +27,7 @@ enum ReservationStatus {
   CONFIRMED
   CANCELLED
   COMPLETED
+  NO_SHOW
 }
 
 enum MaintenanceStatus {
@@ -80,18 +81,21 @@ model Machine {
 }
 
 model Reservation {
-  id        String            @id @default(cuid())
-  userId    String
-  machineId String
-  startTime DateTime
-  endTime   DateTime
-  status    ReservationStatus @default(CONFIRMED)
-  user      User              @relation(fields: [userId], references: [id], onDelete: Cascade)
-  machine   Machine           @relation(fields: [machineId], references: [id], onDelete: Cascade)
-  createdAt DateTime          @default(now())
-  updatedAt DateTime          @updatedAt
+  id          String            @id @default(cuid())
+  userId      String
+  machineId   String
+  startTime   DateTime
+  endTime     DateTime
+  status      ReservationStatus @default(CONFIRMED)
+  checkInCode String            @unique @db.VarChar(6)
+  checkedInAt DateTime?
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  machine     Machine           @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
 
   @@index([machineId, startTime, endTime])
+  @@index([status, startTime])
   @@index([userId, status])
 }
 

@@ -4,8 +4,15 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
 import { auth } from "@/auth";
-import { reservationRequestSchema } from "@/lib/reservation-schemas";
-import { cancelReservation, createReservation } from "@/lib/reservations";
+import {
+  checkInRequestSchema,
+  reservationRequestSchema,
+} from "@/lib/reservation-schemas";
+import {
+  cancelReservation,
+  checkInReservation,
+  createReservation,
+} from "@/lib/reservations";
 
 function redirectWithResult(
   date: string,
@@ -79,4 +86,32 @@ export async function cancelReservationAction(formData: FormData) {
   revalidatePath("/reservations");
   revalidatePath("/my-reservations");
   redirect("/my-reservations?result=cancelled");
+}
+
+export async function checkInReservationAction(formData: FormData) {
+  const session = await auth();
+  if (!session?.user) {
+    redirect("/login");
+  }
+
+  const parsed = checkInRequestSchema.safeParse({
+    reservationId: formData.get("reservationId"),
+    confirmationCode: formData.get("confirmationCode"),
+  });
+  if (!parsed.success) {
+    redirect("/my-reservations?result=invalid-check-in");
+  }
+
+  const result = await checkInReservation(
+    session.user.id,
+    parsed.data.reservationId,
+    parsed.data.confirmationCode,
+  );
+  if (!result.success) {
+    redirect(`/my-reservations?result=${result.reason}`);
+  }
+
+  revalidatePath("/my-reservations");
+  revalidatePath("/reservations");
+  redirect("/my-reservations?result=checked-in");
 }

@@ -120,7 +120,7 @@ async function getDryerRecommendation({
     prisma.reservation.count({
       where: {
         userId,
-        status: { not: "CANCELLED" },
+        status: { notIn: ["CANCELLED", "NO_SHOW"] },
         startTime: { gte: week.start, lt: week.end },
         machine: { type: MachineType.DRYER },
       },

@@ -24,6 +24,8 @@ export default async function MyReservationsPage({
         startTime: true,
         endTime: true,
         status: true,
+        checkInCode: true,
+        checkedInAt: true,
         machine: {
           select: { name: true, code: true, type: true, durationMinutes: true },
         },
@@ -62,6 +64,19 @@ export default async function MyReservationsPage({
       error:
         "Randevuyu başlangıcına 30 dakikadan az kaldığı için iptal edemezsiniz.",
     },
+    "invalid-check-in": { error: "Altı haneli onay kodunu kontrol edin." },
+    RESERVATION_NOT_CHECK_INABLE: {
+      error: "Bu randevu için check-in yapılamıyor.",
+    },
+    CHECK_IN_WINDOW_NOT_OPEN: {
+      error: "Check-in, randevu başlangıç saatinde açılır.",
+    },
+    CHECK_IN_WINDOW_CLOSED: {
+      error: "Check-in süresi doldu; bu randevu no-show olarak işaretlenecek.",
+    },
+    INVALID_CONFIRMATION_CODE: { error: "Onay kodu hatalı." },
+    ALREADY_CHECKED_IN: { error: "Bu randevu için check-in zaten yapıldı." },
+    "checked-in": { success: "Check-in tamamlandı. İyi yıkamalar!" },
   };
 
   return (

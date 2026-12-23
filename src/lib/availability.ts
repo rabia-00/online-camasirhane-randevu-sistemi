@@ -253,7 +253,10 @@ export async function getDailyAvailability(
     FROM "Machine" AS m
     LEFT JOIN "Reservation" AS r
       ON r."machineId" = m."id"
-      AND r."status" <> 'CANCELLED'::"ReservationStatus"
+      AND r."status" NOT IN (
+        'CANCELLED'::"ReservationStatus",
+        'NO_SHOW'::"ReservationStatus"
+      )
       AND r."startTime" < ${end}
       AND r."endTime" > ${start}
     WHERE m."type" = ${machineType}::"MachineType"

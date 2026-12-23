@@ -9,7 +9,12 @@ import {
   getAvailabilityTimeBounds,
   LAUNDRY_SCHEDULE,
 } from "@/lib/availability";
-import { cancelReservation, createReservation } from "@/lib/reservations";
+import {
+  cancelReservation,
+  checkInReservation,
+  createReservation,
+  processNoShowReservations,
+} from "@/lib/reservations";
 import { reservationRequestSchema } from "@/lib/reservation-schemas";
 
 const prisma = new PrismaClient();
@@ -270,6 +275,154 @@ test("blocks active penalties and overlapping reservations on another washer", a
     success: false,
     reason: "WASHER_CONFLICT",
   });
+});
+
+test("creates unique six-digit codes and checks in only with the right code in time", async (t) => {
+  const fixtures = await createFixtures();
+  t.after(() => fixtures.cleanup());
+
+  const first = await createReservation(
+    fixtures.users[0].id,
+    request(fixtures.washers[0].id, fixtures.date, 120),
+  );
+  const second = await createReservation(
+    fixtures.users[0].id,
+    request(fixtures.washers[1].id, fixtures.date, 300),
+  );
+  assert.equal(first.success, true);
+  assert.equal(second.success, true);
+  if (!first.success || !second.success) return;
+
+  const [reservation, otherReservation] = await Promise.all([
+    prisma.reservation.findUniqueOrThrow({
+      where: { id: first.reservationId },
+      select: { startTime: true, checkInCode: true },
+    }),
+    prisma.reservation.findUniqueOrThrow({
+      where: { id: second.reservationId },
+      select: { checkInCode: true },
+    }),
+  ]);
+  assert.match(reservation.checkInCode, /^\d{6}$/);
+  assert.notEqual(reservation.checkInCode, otherReservation.checkInCode);
+
+  const beforeStart = new Date(reservation.startTime.getTime() - 1);
+  const checkInStart = reservation.startTime;
+  const graceBoundary = new Date(reservation.startTime.getTime() + 15 * 60_000);
+  assert.deepEqual(
+    await checkInReservation(
+      fixtures.users[0].id,
+      first.reservationId,
+      reservation.checkInCode,
+      beforeStart,
+    ),
+    { success: false, reason: "CHECK_IN_WINDOW_NOT_OPEN" },
+  );
+  assert.deepEqual(
+    await checkInReservation(
+      fixtures.users[0].id,
+      first.reservationId,
+      "000000",
+      checkInStart,
+    ),
+    { success: false, reason: "INVALID_CONFIRMATION_CODE" },
+  );
+  assert.deepEqual(
+    await checkInReservation(
+      fixtures.users[0].id,
+      first.reservationId,
+      reservation.checkInCode,
+      graceBoundary,
+    ),
+    { success: true },
+  );
+  assert.deepEqual(
+    await checkInReservation(
+      fixtures.users[0].id,
+      first.reservationId,
+      reservation.checkInCode,
+      graceBoundary,
+    ),
+    { success: false, reason: "ALREADY_CHECKED_IN" },
+  );
+});
+
+test("marks missed reservations no-show, frees slots, and applies the 7-day penalty", async (t) => {
+  const fixtures = await createFixtures({ userCount: 2, weeklyQuota: 3 });
+  t.after(() => fixtures.cleanup());
+
+  const firstMissed = await createReservation(
+    fixtures.users[0].id,
+    request(fixtures.washers[0].id, fixtures.date, 120),
+  );
+  const secondMissed = await createReservation(
+    fixtures.users[0].id,
+    request(fixtures.washers[1].id, fixtures.date, 300),
+  );
+  const singleMissed = await createReservation(
+    fixtures.users[1].id,
+    request(fixtures.dryer.id, fixtures.date, 120),
+  );
+  assert.equal(firstMissed.success, true);
+  assert.equal(secondMissed.success, true);
+  assert.equal(singleMissed.success, true);
+  if (!firstMissed.success || !secondMissed.success || !singleMissed.success) {
+    return;
+  }
+
+  const firstStart =
+    getAvailabilityTimeBounds(fixtures.date).start.getTime() + 120 * 60_000;
+  const secondStart =
+    getAvailabilityTimeBounds(fixtures.date).start.getTime() + 300 * 60_000;
+  const now = new Date(secondStart + 15 * 60_000 + 1);
+
+  const result = await processNoShowReservations(now);
+  assert.deepEqual(result, { processedCount: 3, penalizedUserCount: 1 });
+  const [missedStatuses, penalizedUser, unpenalizedUser] = await Promise.all([
+    prisma.reservation.findMany({
+      where: {
+        id: { in: [firstMissed.reservationId, secondMissed.reservationId] },
+      },
+      select: { status: true },
+    }),
+    prisma.user.findUniqueOrThrow({
+      where: { id: fixtures.users[0].id },
+      select: { penaltyUntil: true },
+    }),
+    prisma.user.findUniqueOrThrow({
+      where: { id: fixtures.users[1].id },
+      select: { penaltyUntil: true },
+    }),
+  ]);
+  assert.deepEqual(
+    missedStatuses.map(({ status }) => status),
+    ["NO_SHOW", "NO_SHOW"],
+  );
+  assert.equal(
+    penalizedUser.penaltyUntil?.getTime(),
+    now.getTime() + 7 * 24 * 60 * 60_000,
+  );
+  assert.equal(unpenalizedUser.penaltyUntil, null);
+  assert.deepEqual(await processNoShowReservations(now), {
+    processedCount: 0,
+    penalizedUserCount: 0,
+  });
+
+  const availability = await getDailyAvailability(
+    fixtures.date,
+    MachineType.WASHER,
+    new Date(firstStart - 1),
+  );
+  const releasedSlot = availability.machines
+    .find((machine) => machine.id === fixtures.washers[0].id)
+    ?.slots.find((slot) => slot.startTime.getTime() === firstStart);
+  assert.equal(releasedSlot?.status, "AVAILABLE");
+
+  const replacement = await createReservation(
+    fixtures.users[1].id,
+    request(fixtures.washers[0].id, fixtures.date, 120),
+  );
+  assert.equal(replacement.success, true);
 });
 
 test.after(async () => {

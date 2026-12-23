@@ -28,4 +28,9 @@ export const reservationRequestSchema = z.object({
     ),
 });
 
+export const checkInRequestSchema = z.object({
+  reservationId: z.string().trim().min(1).max(64),
+  confirmationCode: z.string().regex(/^\d{6}$/),
+});
+
 export type ReservationRequest = z.infer<typeof reservationRequestSchema>;

@@ -3,8 +3,12 @@
 import { MachineType, ReservationStatus } from "@prisma/client";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { useFormStatus } from "react-dom";
 
-import { cancelReservationAction } from "@/app/actions/reservations";
+import {
+  cancelReservationAction,
+  checkInReservationAction,
+} from "@/app/actions/reservations";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/components/ui/toast-provider";
@@ -14,6 +18,8 @@ type ReservationItem = {
   startTime: Date;
   endTime: Date;
   status: ReservationStatus;
+  checkInCode: string;
+  checkedInAt: Date | null;
   machine: {
     name: string;
     code: string;
@@ -84,6 +90,15 @@ function Countdown({ endTime }: { endTime: Date }) {
   );
 }
 
+function CheckInSubmitButton() {
+  const { pending } = useFormStatus();
+  return (
+    <Button disabled={pending} type="submit">
+      {pending ? "Check-in yapılıyor..." : "Randevuyu Başlat (Check-in)"}
+    </Button>
+  );
+}
+
 function ReservationCard({
   reservation,
   now,
@@ -116,6 +131,30 @@ function ReservationCard({
     return () => window.clearInterval(timer);
   }, [allowCancellation, router, startsAt]);
 
+  useEffect(() => {
+    if (reservation.status !== "CONFIRMED") return;
+
+    const timer = window.setInterval(() => {
+      setCurrentTime(Date.now());
+    }, 30_000);
+    const refreshAt = [startsAt, startsAt + 15 * 60_000 + 65_000].filter(
+      (timestamp) => timestamp > Date.now(),
+    );
+    const refreshTimers = refreshAt.map((timestamp) =>
+      window.setTimeout(() => router.refresh(), timestamp - Date.now()),
+    );
+
+    return () => {
+      window.clearInterval(timer);
+      refreshTimers.forEach((refreshTimer) =>
+        window.clearTimeout(refreshTimer),
+      );
+    };
+  }, [reservation.status, router, startsAt]);
+
+  const checkInWindowOpen =
+    currentTime >= startsAt && currentTime <= startsAt + 15 * 60_000;
+
   return (
     <Card>
       <CardHeader>
@@ -134,6 +173,50 @@ function ReservationCard({
           {dateTimeFormatter.format(startTime)} –{" "}
           {dateTimeFormatter.format(endTime)}
         </p>
+        {reservation.status === "CONFIRMED" && (
+          <p className="mt-3 text-sm">
+            Onay kodunuz:{" "}
+            <span className="font-bold tabular-nums tracking-widest">
+              {reservation.checkInCode}
+            </span>
+          </p>
+        )}
+        {reservation.status === "CONFIRMED" && reservation.checkedInAt && (
+          <p className="mt-3 text-sm font-medium text-primary">
+            Check-in tamamlandı
+          </p>
+        )}
+        {reservation.status === "CONFIRMED" &&
+          !reservation.checkedInAt &&
+          checkInWindowOpen && (
+            <form action={checkInReservationAction} className="mt-4 space-y-3">
+              <input
+                name="reservationId"
+                type="hidden"
+                value={reservation.id}
+              />
+              <label className="block text-sm font-medium">
+                6 haneli onay kodu
+                <input
+                  autoComplete="off"
+                  className="mt-1 block min-h-11 w-full max-w-48 rounded-md border bg-background px-3 py-2 tracking-widest"
+                  inputMode="numeric"
+                  maxLength={6}
+                  minLength={6}
+                  name="confirmationCode"
+                  pattern="[0-9]{6}"
+                  required
+                  type="text"
+                />
+              </label>
+              <CheckInSubmitButton />
+            </form>
+          )}
+        {reservation.status === "NO_SHOW" && (
+          <p className="mt-3 text-sm font-medium text-destructive">
+            Check-in yapılmadığı için gelmedi olarak işaretlendi.
+          </p>
+        )}
         {allowCancellation && (
           <div className="mt-4">
             {cancellationAllowed ? (
