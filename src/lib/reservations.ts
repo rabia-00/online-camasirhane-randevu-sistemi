@@ -5,8 +5,18 @@ import {
   getAvailabilityWeekBounds,
   LAUNDRY_SCHEDULE,
 } from "@/lib/availability";
+import { canCancelReservation } from "@/lib/reservation-policy";
 import type { ReservationRequest } from "@/lib/reservation-schemas";
 import { prisma } from "@/lib/prisma";
+
+export type CancellationFailure =
+  | "RESERVATION_NOT_FOUND"
+  | "RESERVATION_NOT_CANCELLABLE"
+  | "CANCELLATION_WINDOW_CLOSED";
+
+export type CancellationResult =
+  | { success: true }
+  | { success: false; reason: CancellationFailure };
 
 export type ReservationFailure =
   | "USER_NOT_FOUND"
@@ -23,6 +33,54 @@ export type ReservationResult =
 
 const BUFFER_MILLISECONDS = LAUNDRY_SCHEDULE.bufferMinutes * 60_000;
 const SLOT_MILLISECONDS = LAUNDRY_SCHEDULE.slotIntervalMinutes * 60_000;
+
+export async function cancelReservation(
+  userId: string,
+  reservationId: string,
+): Promise<CancellationResult> {
+  return prisma.$transaction(async (transaction) => {
+    await transaction.$queryRaw`
+      SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE
+    `;
+    const user = await transaction.user.findUnique({
+      where: { id: userId },
+      select: { id: true },
+    });
+
+    if (!user) {
+      return { success: false, reason: "RESERVATION_NOT_FOUND" };
+    }
+
+    await transaction.$queryRaw`
+      SELECT "id" FROM "Reservation"
+      WHERE "id" = ${reservationId} AND "userId" = ${userId}
+      FOR UPDATE
+    `;
+    const reservation = await transaction.reservation.findFirst({
+      where: { id: reservationId, userId },
+      select: { id: true, startTime: true, status: true },
+    });
+
+    if (!reservation) {
+      return { success: false, reason: "RESERVATION_NOT_FOUND" };
+    }
+
+    if (reservation.status !== "CONFIRMED") {
+      return { success: false, reason: "RESERVATION_NOT_CANCELLABLE" };
+    }
+
+    if (!canCancelReservation(reservation.startTime, new Date())) {
+      return { success: false, reason: "CANCELLATION_WINDOW_CLOSED" };
+    }
+
+    await transaction.reservation.update({
+      where: { id: reservation.id },
+      data: { status: "CANCELLED" },
+    });
+
+    return { success: true };
+  });
+}
 
 export async function createReservation(
   userId: string,

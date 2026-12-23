@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 
 import { auth } from "@/auth";
 import { reservationRequestSchema } from "@/lib/reservation-schemas";
-import { createReservation } from "@/lib/reservations";
+import { cancelReservation, createReservation } from "@/lib/reservations";
 
 function redirectWithResult(
   date: string,
@@ -51,6 +51,32 @@ export async function createReservationAction(formData: FormData) {
   }
 
   revalidatePath("/reservations");
+  revalidatePath("/my-reservations");
   revalidatePath("/dashboard");
   redirectWithResult(date, "created", result.reservationId);
+}
+
+export async function cancelReservationAction(formData: FormData) {
+  const session = await auth();
+  if (!session?.user) {
+    redirect("/login");
+  }
+
+  const reservationId = formData.get("reservationId");
+  if (
+    typeof reservationId !== "string" ||
+    reservationId.length === 0 ||
+    reservationId.length > 64
+  ) {
+    redirect("/my-reservations?result=invalid-reservation");
+  }
+
+  const result = await cancelReservation(session.user.id, reservationId);
+  if (!result.success) {
+    redirect(`/my-reservations?result=${result.reason}`);
+  }
+
+  revalidatePath("/reservations");
+  revalidatePath("/my-reservations");
+  redirect("/my-reservations?result=cancelled");
 }

@@ -5,19 +5,19 @@
 
 ## Görevler
 
-- [ ] Kullanıcının yaklaşan, aktif ve geçmiş randevularını sekmeli yapıda görebileceği "Randevularım" sayfasını geliştir.
-- [ ] Aktif yıkama/kurutma işlemi için kalan dakikayı gösteren canlı geri sayım sayacı bileşenini ekle.
-- [ ] Randevu başlangıcına 30 dakika kalana kadar tek tıkla iptal etme ve haftalık kotayı iade etme kuralını yaz.
-- [ ] İptal edilen slotun önbelleğini temizleyerek diğer kullanıcılara anında müsait görünmesini sağla.
-- [ ] İptal, kota iadesi ve geri sayım senaryolarını yerel ortamda çalıştırıp GitHub'a push et.
+- [x] Kullanıcının yaklaşan, aktif ve geçmiş randevularını sekmeli yapıda görebileceği "Randevularım" sayfasını geliştir.
+- [x] Aktif yıkama/kurutma işlemi için kalan dakikayı gösteren canlı geri sayım sayacı bileşenini ekle.
+- [x] Randevu başlangıcına 30 dakika kalana kadar tek tıkla iptal etme ve haftalık kotayı iade etme kuralını yaz.
+- [x] İptal edilen slotun önbelleğini temizleyerek diğer kullanıcılara anında müsait görünmesini sağla.
+- [x] İptal, kota iadesi ve geri sayım senaryolarını yerel ortamda çalıştırıp GitHub'a push et.
 
 ## Tamamlanma ölçütü
 
-- [ ] Bu fazdaki tüm görevler tamamlandı.
-- [ ] İlgili akışlar yerel ortamda doğrulandı.
-- [ ] `npm run lint` ve/veya ilgili testler başarıyla çalıştı.
-- [ ] Değişiklikler GitHub'a commit/push edildi.
-- [ ] Sonraki faza geçmeden önce mevcut fazın özeti ve değişen dosyalar kaydedildi.
+- [x] Bu fazdaki tüm görevler tamamlandı.
+- [x] İlgili akışlar yerel ortamda doğrulandı.
+- [x] `npm run lint` ve/veya ilgili testler başarıyla çalıştı.
+- [x] Değişiklikler GitHub'a commit/push edildi.
+- [x] Sonraki faza geçmeden önce mevcut fazın özeti ve değişen dosyalar kaydedildi.
 
 ## AI oturum talimatı
 

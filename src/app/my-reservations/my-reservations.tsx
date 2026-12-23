@@ -1,0 +1,264 @@
+"use client";
+
+import { MachineType, ReservationStatus } from "@prisma/client";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+
+import { cancelReservationAction } from "@/app/actions/reservations";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useToast } from "@/components/ui/toast-provider";
+
+type ReservationItem = {
+  id: string;
+  startTime: Date;
+  endTime: Date;
+  status: ReservationStatus;
+  machine: {
+    name: string;
+    code: string;
+    type: MachineType;
+    durationMinutes: number;
+  };
+};
+
+type MyReservationsProps = {
+  upcoming: ReservationItem[];
+  active: ReservationItem[];
+  past: ReservationItem[];
+  now: Date;
+  message?: { error?: string; success?: string };
+};
+
+type ReservationTab = "upcoming" | "active" | "past";
+
+const tabs: { value: ReservationTab; label: string }[] = [
+  { value: "upcoming", label: "Yaklaşan" },
+  { value: "active", label: "Aktif" },
+  { value: "past", label: "Geçmiş" },
+];
+
+const dateTimeFormatter = new Intl.DateTimeFormat("tr-TR", {
+  timeZone: "Europe/Istanbul",
+  year: "numeric",
+  month: "long",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+function formatRemaining(milliseconds: number) {
+  const totalSeconds = Math.max(0, Math.ceil(milliseconds / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  return `${hours.toString().padStart(2, "0")}:${minutes
+    .toString()
+    .padStart(2, "0")}:${seconds.toString().padStart(2, "0")}`;
+}
+
+function Countdown({ endTime }: { endTime: Date }) {
+  const [now, setNow] = useState(() => Date.now());
+  const router = useRouter();
+  const endsAt = new Date(endTime).getTime();
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const currentTime = Date.now();
+      setNow(currentTime);
+      if (currentTime >= endsAt) {
+        window.clearInterval(timer);
+        router.refresh();
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [endsAt, router]);
+
+  const remaining = endsAt - now;
+  return (
+    <p aria-live="off" className="mt-2 font-semibold tabular-nums text-primary">
+      {remaining > 0
+        ? `Kalan süre: ${formatRemaining(remaining)}`
+        : "Program süresi doldu"}
+    </p>
+  );
+}
+
+function ReservationCard({
+  reservation,
+  now,
+  allowCancellation,
+}: {
+  reservation: ReservationItem;
+  now: Date;
+  allowCancellation?: boolean;
+}) {
+  const [currentTime, setCurrentTime] = useState(now.getTime());
+  const router = useRouter();
+  const startTime = new Date(reservation.startTime);
+  const endTime = new Date(reservation.endTime);
+  const startsAt = startTime.getTime();
+  const cancellationAllowed =
+    allowCancellation &&
+    startsAt - currentTime >= 30 * 60_000 &&
+    reservation.status === "CONFIRMED";
+
+  useEffect(() => {
+    if (!allowCancellation) return;
+    const timer = window.setInterval(() => {
+      const current = Date.now();
+      setCurrentTime(current);
+      if (current >= startsAt) {
+        window.clearInterval(timer);
+        router.refresh();
+      }
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [allowCancellation, router, startsAt]);
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-lg">
+          {reservation.machine.name} · {reservation.machine.code}
+        </CardTitle>
+        <p className="text-sm text-muted-foreground">
+          {reservation.machine.type === MachineType.WASHER
+            ? "Yıkama"
+            : "Kurutma"}{" "}
+          · {reservation.machine.durationMinutes} dakika
+        </p>
+      </CardHeader>
+      <CardContent>
+        <p className="text-sm">
+          {dateTimeFormatter.format(startTime)} –{" "}
+          {dateTimeFormatter.format(endTime)}
+        </p>
+        {allowCancellation && (
+          <div className="mt-4">
+            {cancellationAllowed ? (
+              <form action={cancelReservationAction}>
+                <input
+                  name="reservationId"
+                  type="hidden"
+                  value={reservation.id}
+                />
+                <Button type="submit" variant="destructive">
+                  Randevuyu iptal et
+                </Button>
+              </form>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                Başlangıca 30 dakikadan az kaldığı için iptal edilemez.
+              </p>
+            )}
+          </div>
+        )}
+        {reservation.status === "CANCELLED" && (
+          <p className="mt-3 text-sm font-medium text-muted-foreground">
+            İptal edildi
+          </p>
+        )}
+        {reservation.status === "COMPLETED" && (
+          <p className="mt-3 text-sm font-medium text-muted-foreground">
+            Tamamlandı
+          </p>
+        )}
+        {!allowCancellation &&
+          reservation.status === "CONFIRMED" &&
+          startTime.getTime() <= currentTime &&
+          endTime.getTime() > currentTime && <Countdown endTime={endTime} />}
+      </CardContent>
+    </Card>
+  );
+}
+
+export function MyReservations({
+  upcoming,
+  active,
+  past,
+  now,
+  message,
+}: MyReservationsProps) {
+  const [selectedTab, setSelectedTab] = useState<ReservationTab>("upcoming");
+  const { toast } = useToast();
+  const currentReservations = {
+    upcoming,
+    active,
+    past,
+  }[selectedTab];
+
+  useEffect(() => {
+    if (message?.success) {
+      toast({ title: "İşlem tamamlandı", description: message.success });
+    } else if (message?.error) {
+      toast({
+        title: "İşlem tamamlanamadı",
+        description: message.error,
+        variant: "destructive",
+      });
+    }
+  }, [message, toast]);
+
+  return (
+    <main className="mx-auto min-h-screen max-w-4xl px-4 py-8 sm:px-6 sm:py-12">
+      <header className="mb-6">
+        <p className="text-sm font-semibold text-primary">Sakin paneli</p>
+        <h1 className="mt-2 text-3xl font-bold text-foreground">
+          Randevularım
+        </h1>
+      </header>
+      <div
+        aria-label="Randevu durumu"
+        className="mb-6 flex flex-wrap gap-2"
+        role="tablist"
+      >
+        {tabs.map((tab) => (
+          <Button
+            aria-selected={selectedTab === tab.value}
+            id={`reservations-tab-${tab.value}`}
+            key={tab.value}
+            onClick={() => setSelectedTab(tab.value)}
+            role="tab"
+            type="button"
+            variant={selectedTab === tab.value ? "secondary" : "outline"}
+          >
+            {tab.label} (
+            {
+              {
+                upcoming: upcoming.length,
+                active: active.length,
+                past: past.length,
+              }[tab.value]
+            }
+            )
+          </Button>
+        ))}
+      </div>
+      <section
+        aria-labelledby={`reservations-tab-${selectedTab}`}
+        className="space-y-4"
+        role="tabpanel"
+      >
+        {currentReservations.length > 0 ? (
+          currentReservations.map((reservation) => (
+            <ReservationCard
+              allowCancellation={selectedTab === "upcoming"}
+              key={reservation.id}
+              now={now}
+              reservation={reservation}
+            />
+          ))
+        ) : (
+          <Card className="p-6 text-sm text-muted-foreground" role="status">
+            {selectedTab === "upcoming"
+              ? "Yaklaşan randevunuz bulunmuyor."
+              : selectedTab === "active"
+                ? "Şu anda devam eden randevunuz bulunmuyor."
+                : "Geçmiş randevunuz bulunmuyor."}
+          </Card>
+        )}
+      </section>
+    </main>
+  );
+}

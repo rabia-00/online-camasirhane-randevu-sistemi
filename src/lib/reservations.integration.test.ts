@@ -5,10 +5,11 @@ import test from "node:test";
 import { MachineType, PrismaClient, Role } from "@prisma/client";
 
 import {
+  getDailyAvailability,
   getAvailabilityTimeBounds,
   LAUNDRY_SCHEDULE,
 } from "@/lib/availability";
-import { createReservation } from "@/lib/reservations";
+import { cancelReservation, createReservation } from "@/lib/reservations";
 import { reservationRequestSchema } from "@/lib/reservation-schemas";
 
 const prisma = new PrismaClient();
@@ -193,6 +194,50 @@ test("enforces weekly per-type quota and excludes cancelled reservations", async
     request(fixtures.washers[2].id, fixtures.date, 480),
   );
   assert.equal(afterCancellation.success, true);
+});
+
+test("cancels an eligible reservation, frees its slot, and returns quota", async (t) => {
+  const fixtures = await createFixtures({ weeklyQuota: 1 });
+  t.after(() => fixtures.cleanup());
+
+  const first = await createReservation(
+    fixtures.users[0].id,
+    request(fixtures.washers[0].id, fixtures.date, 120),
+  );
+  assert.equal(first.success, true);
+  if (!first.success) return;
+
+  const cancelled = await cancelReservation(
+    fixtures.users[0].id,
+    first.reservationId,
+  );
+  assert.deepEqual(cancelled, { success: true });
+
+  const reservation = await prisma.reservation.findUnique({
+    where: { id: first.reservationId },
+    select: { status: true },
+  });
+  assert.equal(reservation?.status, "CANCELLED");
+
+  const availability = await getDailyAvailability(
+    fixtures.date,
+    MachineType.WASHER,
+    new Date(),
+  );
+  const releasedSlot = availability.machines
+    .find((machine) => machine.id === fixtures.washers[0].id)
+    ?.slots.find(
+      (slot) =>
+        slot.startTime.getTime() ===
+        getAvailabilityTimeBounds(fixtures.date).start.getTime() + 120 * 60_000,
+    );
+  assert.equal(releasedSlot?.status, "AVAILABLE");
+
+  const replacement = await createReservation(
+    fixtures.users[0].id,
+    request(fixtures.washers[0].id, fixtures.date, 120),
+  );
+  assert.equal(replacement.success, true);
 });
 
 test("blocks active penalties and overlapping reservations on another washer", async (t) => {
