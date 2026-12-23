@@ -20,6 +20,7 @@ type ReservationItem = {
   status: ReservationStatus;
   checkInCode: string;
   checkedInAt: Date | null;
+  maintenanceNotice: string | null;
   machine: {
     name: string;
     code: string;
@@ -173,6 +174,14 @@ function ReservationCard({
           {dateTimeFormatter.format(startTime)} –{" "}
           {dateTimeFormatter.format(endTime)}
         </p>
+        {reservation.maintenanceNotice && (
+          <p
+            className="mt-3 rounded-md border border-amber-700 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-400 dark:bg-amber-950 dark:text-amber-100"
+            role="status"
+          >
+            {reservation.maintenanceNotice}
+          </p>
+        )}
         {reservation.status === "CONFIRMED" && (
           <p className="mt-3 text-sm">
             Onay kodunuz:{" "}

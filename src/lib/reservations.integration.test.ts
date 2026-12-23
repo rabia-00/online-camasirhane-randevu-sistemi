@@ -15,6 +15,10 @@ import {
   createReservation,
   processNoShowReservations,
 } from "@/lib/reservations";
+import {
+  createMaintenanceReport,
+  updateMaintenanceReportStatus,
+} from "@/lib/maintenance";
 import { reservationRequestSchema } from "@/lib/reservation-schemas";
 
 const prisma = new PrismaClient();
@@ -423,6 +427,148 @@ test("marks missed reservations no-show, frees slots, and applies the 7-day pena
     request(fixtures.washers[0].id, fixtures.date, 120),
   );
   assert.equal(replacement.success, true);
+});
+
+test("closes a critically reported machine, moves its booking, and reactivates it when resolved", async (t) => {
+  const fixtures = await createFixtures();
+  t.after(() => fixtures.cleanup());
+
+  const booking = await createReservation(
+    fixtures.users[0].id,
+    request(fixtures.washers[0].id, fixtures.date, 120),
+  );
+  assert.equal(booking.success, true);
+  if (!booking.success) return;
+
+  const report = await createMaintenanceReport(fixtures.users[0].id, {
+    machineId: fixtures.washers[0].id,
+    category: "NOT_SPINNING",
+    severity: "CRITICAL",
+    description: "Makine sıkma programında çalışmıyor.",
+  });
+  assert.equal(report.success, true);
+  if (!report.success) return;
+
+  const [machine, reservation] = await Promise.all([
+    prisma.machine.findUniqueOrThrow({
+      where: { id: fixtures.washers[0].id },
+      select: { status: true },
+    }),
+    prisma.reservation.findUniqueOrThrow({
+      where: { id: booking.reservationId },
+      select: { machineId: true, status: true, maintenanceNotice: true },
+    }),
+  ]);
+  assert.equal(machine.status, "OUT_OF_ORDER");
+  assert.equal(reservation.machineId, fixtures.washers[1].id);
+  assert.equal(reservation.status, "CONFIRMED");
+  assert.match(reservation.maintenanceNotice ?? "", /aktarıldı/);
+  assert.equal(report.relocatedReservations, 1);
+  assert.equal(report.cancelledReservations, 0);
+
+  const resolution = await updateMaintenanceReportStatus(
+    report.reportId,
+    "RESOLVED",
+  );
+  assert.deepEqual(resolution, {
+    success: true,
+    machineReactivated: true,
+  });
+  assert.equal(
+    (
+      await prisma.machine.findUniqueOrThrow({
+        where: { id: fixtures.washers[0].id },
+        select: { status: true },
+      })
+    ).status,
+    "ACTIVE",
+  );
+});
+
+test("records a non-critical fault without closing the machine", async (t) => {
+  const fixtures = await createFixtures();
+  t.after(() => fixtures.cleanup());
+
+  const report = await createMaintenanceReport(fixtures.users[0].id, {
+    machineId: fixtures.washers[0].id,
+    category: "WATER_NOT_FILLING",
+    severity: "NON_CRITICAL",
+    description: "Su girişi zaman zaman yavaşlıyor.",
+  });
+  assert.equal(report.success, true);
+
+  const [machine, savedReport] = await Promise.all([
+    prisma.machine.findUniqueOrThrow({
+      where: { id: fixtures.washers[0].id },
+      select: { status: true },
+    }),
+    report.success
+      ? prisma.maintenanceReport.findUniqueOrThrow({
+          where: { id: report.reportId },
+          select: { status: true, severity: true },
+        })
+      : Promise.resolve(null),
+  ]);
+  assert.equal(machine.status, "ACTIVE");
+  assert.equal(savedReport?.status, "OPEN");
+  assert.equal(savedReport?.severity, "NON_CRITICAL");
+});
+
+test("cancels a critical-report booking with a notice when no alternative machine is available", async (t) => {
+  const fixtures = await createFixtures();
+  const otherWashers = await prisma.machine.findMany({
+    where: { type: MachineType.WASHER, id: { not: fixtures.washers[0].id } },
+    select: { id: true, status: true },
+  });
+  t.after(async () => {
+    try {
+      await Promise.all(
+        otherWashers.map(({ id, status }) =>
+          prisma.machine.update({ where: { id }, data: { status } }),
+        ),
+      );
+    } finally {
+      await fixtures.cleanup();
+    }
+  });
+  await prisma.machine.updateMany({
+    where: { id: { in: otherWashers.map(({ id }) => id) } },
+    data: { status: "OUT_OF_ORDER" },
+  });
+  const fixtureAlternatives = await prisma.machine.findMany({
+    where: { id: { in: fixtures.washers.slice(1).map(({ id }) => id) } },
+    select: { status: true },
+  });
+  assert.equal(fixtureAlternatives.length, 2);
+  assert.equal(
+    fixtureAlternatives.every(({ status }) => status === "OUT_OF_ORDER"),
+    true,
+  );
+
+  const booking = await createReservation(
+    fixtures.users[0].id,
+    request(fixtures.washers[0].id, fixtures.date, 120),
+  );
+  assert.equal(booking.success, true);
+  if (!booking.success) return;
+
+  const report = await createMaintenanceReport(fixtures.users[0].id, {
+    machineId: fixtures.washers[0].id,
+    category: "DOOR_LOCK_FAILURE",
+    severity: "CRITICAL",
+    description: "Makinenin kapağı kilitlenmiyor.",
+  });
+  assert.equal(report.success, true);
+  if (!report.success) return;
+  assert.equal(report.relocatedReservations, 0);
+  assert.equal(report.cancelledReservations, 1);
+
+  const reservation = await prisma.reservation.findUniqueOrThrow({
+    where: { id: booking.reservationId },
+    select: { status: true, maintenanceNotice: true },
+  });
+  assert.equal(reservation.status, "CANCELLED");
+  assert.match(reservation.maintenanceNotice ?? "", /iptal edildi/);
 });
 
 test.after(async () => {

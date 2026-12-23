@@ -10,6 +10,7 @@ import {
   ClipboardList,
   UserPlus,
   WashingMachine,
+  Wrench,
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -22,6 +23,7 @@ const links = [
   { href: "/reservations", label: "Randevu", Icon: CalendarDays },
   { href: "/my-reservations", label: "Randevularım", Icon: ClipboardList },
   { href: "/machines", label: "Makineler", Icon: WashingMachine },
+  { href: "/maintenance", label: "Arıza bildir", Icon: Wrench },
 ];
 
 function isCurrentPath(pathname: string, href: string) {
@@ -75,7 +77,7 @@ export function AppNavigation() {
         aria-label="Alt gezinme"
         className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_16px_rgb(0_0_0/0.06)] backdrop-blur md:hidden"
       >
-        <ul className="mx-auto grid max-w-lg grid-cols-6">
+        <ul className="mx-auto grid max-w-lg grid-cols-7">
           {links.map(({ href, label, Icon }) => {
             const active = isCurrentPath(pathname, href);
             return (

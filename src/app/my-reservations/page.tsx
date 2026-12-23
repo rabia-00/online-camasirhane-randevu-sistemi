@@ -26,6 +26,7 @@ export default async function MyReservationsPage({
         status: true,
         checkInCode: true,
         checkedInAt: true,
+        maintenanceNotice: true,
         machine: {
           select: { name: true, code: true, type: true, durationMinutes: true },
         },

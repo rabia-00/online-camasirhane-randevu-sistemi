@@ -36,6 +36,19 @@ enum MaintenanceStatus {
   RESOLVED
 }
 
+enum MaintenanceCategory {
+  UNSPECIFIED
+  WATER_NOT_FILLING
+  NOT_SPINNING
+  DOOR_LOCK_FAILURE
+  NOT_DRYING
+}
+
+enum MaintenanceSeverity {
+  NON_CRITICAL
+  CRITICAL
+}
+
 model User {
   id                 String              @id @default(cuid())
   fullName           String
@@ -81,18 +94,19 @@ model Machine {
 }
 
 model Reservation {
-  id          String            @id @default(cuid())
-  userId      String
-  machineId   String
-  startTime   DateTime
-  endTime     DateTime
-  status      ReservationStatus @default(CONFIRMED)
-  checkInCode String            @unique @db.VarChar(6)
-  checkedInAt DateTime?
-  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
-  machine     Machine           @relation(fields: [machineId], references: [id], onDelete: Cascade)
-  createdAt   DateTime          @default(now())
-  updatedAt   DateTime          @updatedAt
+  id                String            @id @default(cuid())
+  userId            String
+  machineId         String
+  startTime         DateTime
+  endTime           DateTime
+  status            ReservationStatus @default(CONFIRMED)
+  checkInCode       String            @unique @db.VarChar(6)
+  checkedInAt       DateTime?
+  maintenanceNotice String?
+  user              User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  machine           Machine           @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
 
   @@index([machineId, startTime, endTime])
   @@index([status, startTime])
@@ -100,15 +114,17 @@ model Reservation {
 }
 
 model MaintenanceReport {
-  id           String            @id @default(cuid())
+  id           String              @id @default(cuid())
   machineId    String
   reportedById String
+  category     MaintenanceCategory
+  severity     MaintenanceSeverity @default(NON_CRITICAL)
   description  String
-  status       MaintenanceStatus @default(OPEN)
-  machine      Machine           @relation(fields: [machineId], references: [id], onDelete: Cascade)
-  reportedBy   User              @relation(fields: [reportedById], references: [id], onDelete: Cascade)
-  createdAt    DateTime          @default(now())
-  updatedAt    DateTime          @updatedAt
+  status       MaintenanceStatus   @default(OPEN)
+  machine      Machine             @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  reportedBy   User                @relation(fields: [reportedById], references: [id], onDelete: Cascade)
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
 
   @@index([machineId, status])
   @@index([reportedById, status])
