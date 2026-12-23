@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
 import { auth } from "@/auth";
+import { invalidateAdminDashboardData } from "@/lib/admin-analytics";
 import {
   type MaintenanceActionState,
   maintenanceReportSchema,
@@ -30,6 +31,7 @@ async function requireAdmin() {
 }
 
 function refreshMaintenanceViews() {
+  invalidateAdminDashboardData();
   for (const path of [
     "/maintenance",
     "/admin",

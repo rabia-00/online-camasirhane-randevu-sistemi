@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
 import { auth } from "@/auth";
+import { invalidateAdminDashboardData } from "@/lib/admin-analytics";
 import {
   checkInRequestSchema,
   reservationRequestSchema,
@@ -60,6 +61,7 @@ export async function createReservationAction(formData: FormData) {
   revalidatePath("/reservations");
   revalidatePath("/my-reservations");
   revalidatePath("/dashboard");
+  invalidateAdminDashboardData();
   redirectWithResult(date, "created", result.reservationId);
 }
 
@@ -85,6 +87,7 @@ export async function cancelReservationAction(formData: FormData) {
 
   revalidatePath("/reservations");
   revalidatePath("/my-reservations");
+  invalidateAdminDashboardData();
   redirect("/my-reservations?result=cancelled");
 }
 
@@ -113,5 +116,6 @@ export async function checkInReservationAction(formData: FormData) {
 
   revalidatePath("/my-reservations");
   revalidatePath("/reservations");
+  invalidateAdminDashboardData();
   redirect("/my-reservations?result=checked-in");
 }

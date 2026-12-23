@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "test": "tsx --test src/lib/availability.test.ts src/lib/reservation-policy.test.ts src/lib/reservation-schemas.test.ts",
+    "test": "tsx --test src/lib/admin-analytics.test.ts src/lib/availability.test.ts src/lib/reservation-policy.test.ts src/lib/reservation-schemas.test.ts",
     "test:integration": "node --env-file=.env --import tsx --test src/lib/reservations.integration.test.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 
 import { processNoShowReservations } from "@/lib/reservations";
 import { processReservationNotifications } from "@/lib/notifications";
+import { invalidateAdminDashboardData } from "@/lib/admin-analytics";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -31,6 +32,12 @@ export async function GET(request: Request) {
     processNoShowReservations(),
     processReservationNotifications(),
   ]);
+  if (
+    noShowResult.processedCount > 0 ||
+    notificationResult.completionsCreated > 0
+  ) {
+    invalidateAdminDashboardData();
+  }
   return NextResponse.json({
     noShow: noShowResult,
     notifications: notificationResult,

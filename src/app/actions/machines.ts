@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
 import { auth } from "@/auth";
+import { invalidateAdminDashboardData } from "@/lib/admin-analytics";
 import {
   createMachineSchema,
   type MachineActionState,
@@ -24,6 +25,7 @@ async function requireAdmin() {
 }
 
 function refreshInventory() {
+  invalidateAdminDashboardData();
   revalidatePath("/admin");
   revalidatePath("/machines");
 }
