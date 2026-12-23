@@ -6,6 +6,7 @@ import {
   House,
   LayoutDashboard,
   LogIn,
+  CalendarDays,
   UserPlus,
   WashingMachine,
 } from "lucide-react";
@@ -17,6 +18,7 @@ const links = [
   { href: "/login", label: "Giriş yap", Icon: LogIn },
   { href: "/register", label: "Kayıt ol", Icon: UserPlus },
   { href: "/dashboard", label: "Panel", Icon: LayoutDashboard },
+  { href: "/reservations", label: "Randevu", Icon: CalendarDays },
   { href: "/machines", label: "Makineler", Icon: WashingMachine },
 ];
 

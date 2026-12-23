@@ -125,6 +125,34 @@ export function getAvailabilityDayBounds(
   };
 }
 
+export function getAvailabilityTimeBounds(
+  date: string,
+  timeZone = LAUNDRY_SCHEDULE.timeZone,
+) {
+  return {
+    start: localTimeToUtc(date, LAUNDRY_SCHEDULE.opensAtMinutes, timeZone),
+    end: localTimeToUtc(date, LAUNDRY_SCHEDULE.closesAtMinutes, timeZone),
+  };
+}
+
+export function getAvailabilityWeekBounds(
+  date: string,
+  timeZone = LAUNDRY_SCHEDULE.timeZone,
+) {
+  const { year, month, day } = parseDate(date);
+  const selectedDay = new Date(Date.UTC(year, month - 1, day));
+  const daysSinceMonday = (selectedDay.getUTCDay() + 6) % 7;
+  const monday = new Date(Date.UTC(year, month - 1, day - daysSinceMonday));
+  const followingMonday = new Date(monday.getTime() + 7 * 24 * 60 * 60_000);
+  const startDate = monday.toISOString().slice(0, 10);
+  const endDate = followingMonday.toISOString().slice(0, 10);
+
+  return {
+    start: localTimeToUtc(startDate, 0, timeZone),
+    end: localTimeToUtc(endDate, 0, timeZone),
+  };
+}
+
 export function calculateMachineAvailability({
   date,
   durationMinutes,

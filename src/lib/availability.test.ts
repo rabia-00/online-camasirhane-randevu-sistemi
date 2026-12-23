@@ -4,6 +4,8 @@ import test from "node:test";
 import {
   calculateMachineAvailability,
   getAvailabilityDayBounds,
+  getAvailabilityTimeBounds,
+  getAvailabilityWeekBounds,
 } from "@/lib/availability";
 
 const date = "2026-12-24";
@@ -93,6 +95,16 @@ test("calculates local calendar day bounds in the configured time zone", () => {
   const bounds = getAvailabilityDayBounds(date);
   assert.equal(bounds.start.toISOString(), "2026-12-23T21:00:00.000Z");
   assert.equal(bounds.end.toISOString(), "2026-12-24T21:00:00.000Z");
+});
+
+test("calculates local opening hours and Monday-to-Monday quota bounds", () => {
+  const hours = getAvailabilityTimeBounds(date);
+  const week = getAvailabilityWeekBounds(date);
+
+  assert.equal(hours.start.toISOString(), "2026-12-24T04:00:00.000Z");
+  assert.equal(hours.end.toISOString(), "2026-12-24T20:00:00.000Z");
+  assert.equal(week.start.toISOString(), "2026-12-20T21:00:00.000Z");
+  assert.equal(week.end.toISOString(), "2026-12-27T21:00:00.000Z");
 });
 
 test("generates slots for the requested date rather than reusing another day", () => {
