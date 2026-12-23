@@ -143,7 +143,7 @@ model MaintenanceReport {
   id           String              @id @default(cuid())
   machineId    String
   reportedById String
-  category     MaintenanceCategory
+  category     MaintenanceCategory @default(UNSPECIFIED)
   severity     MaintenanceSeverity @default(NON_CRITICAL)
   description  String
   status       MaintenanceStatus   @default(OPEN)
