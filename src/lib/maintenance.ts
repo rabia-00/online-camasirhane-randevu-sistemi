@@ -1,13 +1,11 @@
-import { LAUNDRY_SCHEDULE } from "@/lib/availability";
 import type { MaintenanceReportRequest } from "@/lib/maintenance-schemas";
+import { cancelConfirmedMachineReservations } from "@/lib/machine-reservations";
 import { prisma } from "@/lib/prisma";
-import { NotificationType } from "@prisma/client";
 
 export type CreateMaintenanceReportResult =
   | {
       success: true;
       reportId: string;
-      relocatedReservations: number;
       cancelledReservations: number;
     }
   | { success: false; reason: "MACHINE_NOT_AVAILABLE" };
@@ -16,24 +14,9 @@ export type UpdateMaintenanceReportResult =
   | { success: true; machineReactivated: boolean }
   | { success: false; reason: "REPORT_NOT_FOUND" | "REPORT_ALREADY_RESOLVED" };
 
-const BUFFER_MILLISECONDS = LAUNDRY_SCHEDULE.bufferMinutes * 60_000;
-
-function intervalsOverlap(
-  firstStart: Date,
-  firstEnd: Date,
-  secondStart: Date,
-  secondEnd: Date,
-) {
-  return (
-    firstStart.getTime() < secondEnd.getTime() + BUFFER_MILLISECONDS &&
-    firstEnd.getTime() + BUFFER_MILLISECONDS > secondStart.getTime()
-  );
-}
-
 export async function createMaintenanceReport(
   reportedById: string,
   request: MaintenanceReportRequest,
-  now = new Date(),
 ): Promise<CreateMaintenanceReportResult> {
   return prisma.$transaction(async (transaction) => {
     const machineSnapshot = await transaction.machine.findUnique({
@@ -74,7 +57,6 @@ export async function createMaintenanceReport(
       return {
         success: true,
         reportId: report.id,
-        relocatedReservations: 0,
         cancelledReservations: 0,
       };
     }
@@ -84,158 +66,15 @@ export async function createMaintenanceReport(
       data: { status: "OUT_OF_ORDER" },
     });
 
-    await transaction.$queryRaw`
-      SELECT "id" FROM "Reservation"
-      WHERE "machineId" = ${machine.id}
-        AND "status" = 'CONFIRMED'::"ReservationStatus"
-        AND "startTime" > ${now}
-      ORDER BY "id"
-      FOR UPDATE
-    `;
-    const affectedReservations = await transaction.reservation.findMany({
-      where: {
-        machineId: machine.id,
-        status: "CONFIRMED",
-        startTime: { gt: now },
-      },
-      select: {
-        id: true,
-        userId: true,
-        startTime: true,
-        endTime: true,
-      },
-      orderBy: [{ startTime: "asc" }, { id: "asc" }],
-    });
-
-    if (affectedReservations.length === 0) {
-      return {
-        success: true,
-        reportId: report.id,
-        relocatedReservations: 0,
-        cancelledReservations: 0,
-      };
-    }
-
-    const alternatives = await transaction.machine.findMany({
-      where: {
-        type: machine.type,
-        status: "ACTIVE",
-        id: { not: machine.id },
-      },
-      select: { id: true, name: true, code: true },
-      orderBy: [{ code: "asc" }, { id: "asc" }],
-    });
-    const alternativeIds = alternatives.map(({ id }) => id);
-    let earliestStart = affectedReservations[0].startTime;
-    let latestEnd = affectedReservations[0].endTime;
-    for (const reservation of affectedReservations) {
-      if (reservation.startTime < earliestStart) {
-        earliestStart = reservation.startTime;
-      }
-      if (reservation.endTime > latestEnd) {
-        latestEnd = reservation.endTime;
-      }
-    }
-
-    const alternativeReservations =
-      alternativeIds.length === 0
-        ? []
-        : await transaction.reservation.findMany({
-            where: {
-              machineId: { in: alternativeIds },
-              status: "CONFIRMED",
-              startTime: {
-                lt: new Date(latestEnd.getTime() + BUFFER_MILLISECONDS),
-              },
-              endTime: {
-                gt: new Date(earliestStart.getTime() - BUFFER_MILLISECONDS),
-              },
-            },
-            select: { machineId: true, startTime: true, endTime: true },
-          });
-    const occupiedByMachine = new Map(
-      alternatives.map((alternative) => [
-        alternative.id,
-        [] as { startTime: Date; endTime: Date }[],
-      ]),
+    const cancelledReservations = await cancelConfirmedMachineReservations(
+      transaction,
+      machine.id,
+      "OUT_OF_ORDER",
     );
-    for (const reservation of alternativeReservations) {
-      occupiedByMachine.get(reservation.machineId)?.push({
-        startTime: reservation.startTime,
-        endTime: reservation.endTime,
-      });
-    }
-    let relocatedReservations = 0;
-    let cancelledReservations = 0;
-    const cancellationNotifications: {
-      userId: string;
-      reservationId: string;
-      type: NotificationType;
-      eventKey: string;
-      title: string;
-      message: string;
-    }[] = [];
-
-    for (const reservation of affectedReservations) {
-      const alternative = alternatives.find(
-        (candidate) =>
-          !(occupiedByMachine.get(candidate.id) ?? []).some((occupied) =>
-            intervalsOverlap(
-              reservation.startTime,
-              reservation.endTime,
-              occupied.startTime,
-              occupied.endTime,
-            ),
-          ),
-      );
-
-      if (!alternative) {
-        await transaction.reservation.update({
-          where: { id: reservation.id },
-          data: {
-            status: "CANCELLED",
-            maintenanceNotice:
-              "Makine arızası nedeniyle randevunuz iptal edildi. Uygun başka bir makine için yeni randevu oluşturabilirsiniz.",
-          },
-        });
-        cancellationNotifications.push({
-          userId: reservation.userId,
-          reservationId: reservation.id,
-          type: NotificationType.MAINTENANCE_CANCELLATION,
-          eventKey: `${reservation.id}:MAINTENANCE_CANCELLATION`,
-          title: "Arıza nedeniyle randevu iptal edildi",
-          message:
-            "Makine arızası nedeniyle randevunuz iptal edildi. Uygun başka bir makine için yeni randevu oluşturabilirsiniz.",
-        });
-        cancelledReservations += 1;
-        continue;
-      }
-
-      await transaction.reservation.update({
-        where: { id: reservation.id },
-        data: {
-          machineId: alternative.id,
-          maintenanceNotice: `Makine arızası nedeniyle randevunuz ${alternative.name} (${alternative.code}) makinesine aktarıldı.`,
-        },
-      });
-      occupiedByMachine.get(alternative.id)?.push({
-        startTime: reservation.startTime,
-        endTime: reservation.endTime,
-      });
-      relocatedReservations += 1;
-    }
-
-    if (cancellationNotifications.length > 0) {
-      await transaction.notification.createMany({
-        data: cancellationNotifications,
-        skipDuplicates: true,
-      });
-    }
 
     return {
       success: true,
       reportId: report.id,
-      relocatedReservations,
       cancelledReservations,
     };
   });
@@ -287,7 +126,10 @@ export async function updateMaintenanceReportStatus(
         status: { in: ["OPEN", "IN_PROGRESS"] },
       },
     });
-    if (unresolvedReports > 0) {
+    const pendingStudentFaults = await transaction.machineFaultReport.count({
+      where: { machineId: report.machineId, status: "PENDING" },
+    });
+    if (unresolvedReports > 0 || pendingStudentFaults > 0) {
       return { success: true, machineReactivated: false };
     }
 

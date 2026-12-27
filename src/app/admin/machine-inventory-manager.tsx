@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useRef } from "react";
+import { useActionState } from "react";
 
 import {
   createMachineAction,
@@ -9,6 +9,8 @@ import {
 } from "@/app/actions/machines";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { MachineStatusBadge } from "@/components/machine-status-badge";
+import { MACHINE_CYCLE } from "@/lib/machine-cycle";
 import type { MachineActionState } from "@/lib/machine-schemas";
 
 type Machine = {
@@ -17,8 +19,7 @@ type Machine = {
   name: string;
   type: "WASHER" | "DRYER";
   capacityKg: number;
-  durationMinutes: number;
-  status: "ACTIVE" | "MAINTENANCE" | "OUT_OF_ORDER";
+  status: "ACTIVE" | "MAINTENANCE" | "OUT_OF_ORDER" | "OUT_OF_SERVICE";
 };
 
 const initialState: MachineActionState = {};
@@ -96,18 +97,6 @@ function MachineDetailsFields({ machine }: { machine?: Machine }) {
           type="number"
         />
       </label>
-      <label className="text-sm font-medium">
-        Program süresi (dakika)
-        <input
-          className={inputClassName}
-          defaultValue={machine?.durationMinutes ?? 60}
-          max={480}
-          min={1}
-          name="durationMinutes"
-          required
-          type="number"
-        />
-      </label>
     </>
   );
 }
@@ -126,6 +115,10 @@ export function CreateMachineForm() {
       <CardContent>
         <form action={action} className="grid gap-4 sm:grid-cols-2">
           <MachineDetailsFields />
+          <p className="text-sm text-muted-foreground sm:col-span-2">
+            Standart program: {MACHINE_CYCLE.washMinutes} dk yıkama +{" "}
+            {MACHINE_CYCLE.unloadMinutes} dk boşaltma.
+          </p>
           <div className="flex flex-col justify-end gap-3 sm:col-span-2">
             <ActionMessage state={state} />
             <Button
@@ -147,47 +140,25 @@ function MachineEditor({ machine }: { machine: Machine }) {
     updateMachineAction,
     initialState,
   );
-  const formRef = useRef<HTMLFormElement>(null);
-
-  function prepareMaintenanceDates() {
-    const form = formRef.current;
-    if (!form) {
-      return;
-    }
-
-    for (const field of ["maintenanceStart", "maintenanceEnd"]) {
-      const localInput = form.querySelector<HTMLInputElement>(
-        `input[name="${field}Local"]`,
-      );
-      const isoInput = form.querySelector<HTMLInputElement>(
-        `input[name="${field}"]`,
-      );
-
-      if (localInput && isoInput) {
-        const date = localInput.value ? new Date(localInput.value) : null;
-        isoInput.value =
-          date && !Number.isNaN(date.getTime()) ? date.toISOString() : "";
-      }
-    }
-  }
-
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-xl">{machine.name}</CardTitle>
-        <p className="text-sm text-muted-foreground">{machine.code}</p>
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <CardTitle className="text-xl">{machine.name}</CardTitle>
+            <p className="mt-1 text-sm text-muted-foreground">{machine.code}</p>
+          </div>
+          <MachineStatusBadge status={machine.status} />
+        </div>
       </CardHeader>
       <CardContent>
-        <form
-          action={action}
-          className="grid gap-4 sm:grid-cols-2"
-          onSubmit={prepareMaintenanceDates}
-          ref={formRef}
-        >
+        <form action={action} className="grid gap-4 sm:grid-cols-2">
           <input name="id" type="hidden" value={machine.id} />
-          <input name="maintenanceStart" type="hidden" />
-          <input name="maintenanceEnd" type="hidden" />
           <MachineDetailsFields machine={machine} />
+          <p className="text-sm text-muted-foreground sm:col-span-2">
+            Standart program: {MACHINE_CYCLE.washMinutes} dk yıkama +{" "}
+            {MACHINE_CYCLE.unloadMinutes} dk boşaltma.
+          </p>
           <label className="text-sm font-medium sm:col-span-2">
             Makine durumu
             <select
@@ -198,59 +169,11 @@ function MachineEditor({ machine }: { machine: Machine }) {
               <option value="ACTIVE">Kullanıma açık</option>
               <option value="MAINTENANCE">Bakımda</option>
               <option value="OUT_OF_ORDER">Arızalı</option>
+              <option value="OUT_OF_SERVICE">Arıza bildirildi</option>
             </select>
           </label>
-          <fieldset className="grid gap-4 rounded-lg border p-4 sm:col-span-2 sm:grid-cols-2">
-            <legend className="px-1 text-sm font-medium">
-              Bakım aralığı (bakım durumu için gerekli)
-            </legend>
-            <label className="text-sm font-medium">
-              Başlangıç
-              <input
-                className={inputClassName}
-                name="maintenanceStartLocal"
-                type="datetime-local"
-              />
-            </label>
-            <label className="text-sm font-medium">
-              Bitiş
-              <input
-                className={inputClassName}
-                name="maintenanceEndLocal"
-                type="datetime-local"
-              />
-            </label>
-          </fieldset>
           <div className="flex flex-col gap-3 sm:col-span-2">
             <ActionMessage state={state} />
-            {state.reservations && state.reservations.length > 0 && (
-              <section
-                aria-label="Bakım aralığındaki aktif randevular"
-                className="rounded-lg border border-amber-700 bg-amber-50 p-4 text-sm text-amber-950 dark:border-amber-400 dark:bg-amber-950 dark:text-amber-100"
-                role="alert"
-              >
-                <h3 className="font-semibold">
-                  Bakım aralığında {state.reservations.length} aktif randevu
-                  bulundu
-                </h3>
-                <ul className="mt-2 list-inside list-disc space-y-1">
-                  {state.reservations.map((reservation) => (
-                    <li key={reservation.id}>
-                      {reservation.userName}:{" "}
-                      {new Intl.DateTimeFormat("tr-TR", {
-                        dateStyle: "short",
-                        timeStyle: "short",
-                      }).format(new Date(reservation.startTime))}
-                      {" – "}
-                      {new Intl.DateTimeFormat("tr-TR", {
-                        dateStyle: "short",
-                        timeStyle: "short",
-                      }).format(new Date(reservation.endTime))}
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
             <Button
               className="w-full sm:w-fit"
               disabled={pending}

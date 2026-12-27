@@ -38,6 +38,14 @@ export function LoginForm({ callbackUrl }: { callbackUrl?: string }) {
           type="password"
         />
       </label>
+      <p className="-mt-3 text-right text-sm">
+        <Link
+          className="font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          href="/forgot-password"
+        >
+          Şifremi unuttum
+        </Link>
+      </p>
 
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="block text-sm font-medium text-foreground">
@@ -46,7 +54,6 @@ export function LoginForm({ callbackUrl }: { callbackUrl?: string }) {
             autoComplete="address-line1"
             className="mt-1.5 w-full rounded-md border border-input bg-background px-3 py-2.5 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
             name="blockNumber"
-            required
           />
         </label>
         <label className="block text-sm font-medium text-foreground">
@@ -55,10 +62,13 @@ export function LoginForm({ callbackUrl }: { callbackUrl?: string }) {
             autoComplete="address-line2"
             className="mt-1.5 w-full rounded-md border border-input bg-background px-3 py-2.5 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
             name="apartmentNumber"
-            required
           />
         </label>
       </div>
+      <p className="-mt-3 text-xs text-muted-foreground">
+        Sakin hesabıyla girişte kayıtlı blok ve daire numaranızı girin.
+        Yönetici hesabı bu alanları boş bırakabilir.
+      </p>
 
       {state.error && (
         <p aria-live="polite" className="text-sm text-red-700" role="alert">
@@ -66,11 +76,7 @@ export function LoginForm({ callbackUrl }: { callbackUrl?: string }) {
         </p>
       )}
 
-      <Button
-        className="w-full"
-        disabled={isPending}
-        type="submit"
-      >
+      <Button className="w-full" disabled={isPending} type="submit">
         {isPending ? "Giriş yapılıyor..." : "Giriş yap"}
       </Button>
 

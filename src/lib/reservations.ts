@@ -1,18 +1,20 @@
-import { randomInt, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 
-import { MachineType, Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 
 import {
+  getAvailabilityMonthBounds,
   getAvailabilityTimeBounds,
-  getAvailabilityWeekBounds,
+  isReservationDateAllowed,
   LAUNDRY_SCHEDULE,
 } from "@/lib/availability";
+import { MACHINE_BLOCK_MINUTES, MACHINE_CYCLE } from "@/lib/machine-cycle";
 import { NotificationType } from "@prisma/client";
 import {
   canCancelReservation,
   canCheckInReservation,
   CHECK_IN_GRACE_PERIOD_MILLISECONDS,
-  hasReachedWeeklyQuota,
+  hasReachedMonthlyReservationQuota,
   NO_SHOW_LOOKBACK_MILLISECONDS,
   NO_SHOW_PENALTY_MILLISECONDS,
 } from "@/lib/reservation-policy";
@@ -22,7 +24,8 @@ import { prisma } from "@/lib/prisma";
 export type CancellationFailure =
   | "RESERVATION_NOT_FOUND"
   | "RESERVATION_NOT_CANCELLABLE"
-  | "CANCELLATION_WINDOW_CLOSED";
+  | "CANCELLATION_WINDOW_CLOSED"
+  | "ACCOUNT_UNAUTHORIZED";
 
 export type CancellationResult =
   | { success: true }
@@ -34,7 +37,8 @@ export type CheckInFailure =
   | "CHECK_IN_WINDOW_NOT_OPEN"
   | "CHECK_IN_WINDOW_CLOSED"
   | "INVALID_CONFIRMATION_CODE"
-  | "ALREADY_CHECKED_IN";
+  | "ALREADY_CHECKED_IN"
+  | "ACCOUNT_UNAUTHORIZED";
 
 export type CheckInResult =
   | { success: true }
@@ -42,21 +46,46 @@ export type CheckInResult =
 
 export type ReservationFailure =
   | "USER_NOT_FOUND"
+  | "ACCOUNT_PENDING"
+  | "ACCOUNT_REJECTED"
+  | "ACCOUNT_UNAUTHORIZED"
   | "PENALTY_ACTIVE"
+  | "DATE_OUT_OF_RANGE"
   | "MACHINE_NOT_AVAILABLE"
   | "INVALID_SLOT"
   | "MACHINE_CONFLICT"
-  | "WASHER_CONFLICT"
-  | "WEEKLY_QUOTA";
+  | "TYPE_RESERVATION_EXISTS"
+  | "MONTHLY_QUOTA";
 
 export type ReservationResult =
   | { success: true; reservationId: string }
   | { success: false; reason: ReservationFailure };
 
-const BUFFER_MILLISECONDS = LAUNDRY_SCHEDULE.bufferMinutes * 60_000;
+const UNLOAD_MILLISECONDS = MACHINE_CYCLE.unloadMinutes * 60_000;
+const BLOCK_MILLISECONDS = MACHINE_BLOCK_MINUTES * 60_000;
+const MACHINE_SLOT_CONSTRAINT = "Reservation_machine_70_minute_slot_exclusion";
 const SLOT_MILLISECONDS = LAUNDRY_SCHEDULE.slotIntervalMinutes * 60_000;
 const CHECK_IN_CODE_ATTEMPTS = 5;
 const NO_SHOW_BATCH_SIZE = 500;
+
+async function recordDeniedAccess(
+  transaction: Prisma.TransactionClient,
+  userId: string,
+  action: string,
+) {
+  const user = await transaction.user.findUnique({
+    where: { id: userId },
+    select: { id: true, email: true },
+  });
+  await transaction.auditLog.create({
+    data: {
+      userId: user?.id,
+      email: user?.email,
+      action,
+      result: "FORBIDDEN",
+    },
+  });
+}
 
 async function generateCheckInCode(transaction: Prisma.TransactionClient) {
   for (let attempt = 0; attempt < CHECK_IN_CODE_ATTEMPTS; attempt += 1) {
@@ -73,6 +102,18 @@ async function generateCheckInCode(transaction: Prisma.TransactionClient) {
   throw new Error("Could not generate an available reservation check-in code.");
 }
 
+async function generateVerificationCode(transaction: Prisma.TransactionClient) {
+  for (let attempt = 0; attempt < CHECK_IN_CODE_ATTEMPTS; attempt += 1) {
+    const code = `KYK-CH-${randomBytes(6).toString("hex").toUpperCase()}`;
+    const existing = await transaction.reservation.findUnique({
+      where: { verificationCode: code },
+      select: { id: true },
+    });
+    if (!existing) return code;
+  }
+  throw new Error("Could not generate an available reservation verification code.");
+}
+
 function isCheckInCodeConflict(error: unknown) {
   if (
     !(error instanceof Prisma.PrismaClientKnownRequestError) ||
@@ -83,8 +124,15 @@ function isCheckInCodeConflict(error: unknown) {
 
   const target = error.meta?.target;
   return Array.isArray(target)
-    ? target.includes("checkInCode")
-    : typeof target === "string" && target.includes("checkInCode");
+    ? target.includes("checkInCode") || target.includes("verificationCode")
+    : typeof target === "string" &&
+        (target.includes("checkInCode") || target.includes("verificationCode"));
+}
+
+function isMachineSlotConflict(error: unknown) {
+  return (
+    error instanceof Error && error.message.includes(MACHINE_SLOT_CONSTRAINT)
+  );
 }
 
 export async function cancelReservation(
@@ -97,11 +145,28 @@ export async function cancelReservation(
     `;
     const user = await transaction.user.findUnique({
       where: { id: userId },
-      select: { id: true },
+      select: {
+        id: true,
+        isActive: true,
+        role: true,
+        status: true,
+        blockNumber: true,
+        apartmentNumber: true,
+      },
     });
 
     if (!user) {
       return { success: false, reason: "RESERVATION_NOT_FOUND" };
+    }
+    if (
+      !user.isActive ||
+      user.role !== "RESIDENT" ||
+      user.status !== "APPROVED" ||
+      !user.blockNumber.trim() ||
+      !user.apartmentNumber.trim()
+    ) {
+      await recordDeniedAccess(transaction, userId, "reservation:cancel");
+      return { success: false, reason: "ACCOUNT_UNAUTHORIZED" };
     }
 
     await transaction.$queryRaw`
@@ -118,7 +183,7 @@ export async function cancelReservation(
       return { success: false, reason: "RESERVATION_NOT_FOUND" };
     }
 
-    if (reservation.status !== "CONFIRMED") {
+    if (!["CONFIRMED", "REASSIGNED_FAULT", "SWAPPED"].includes(reservation.status)) {
       return { success: false, reason: "RESERVATION_NOT_CANCELLABLE" };
     }
 
@@ -139,6 +204,10 @@ export async function createReservation(
   userId: string,
   request: ReservationRequest,
 ): Promise<ReservationResult> {
+  if (!isReservationDateAllowed(request.date)) {
+    return { success: false, reason: "DATE_OUT_OF_RANGE" };
+  }
+
   const startTime = new Date(request.startTime);
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -149,14 +218,45 @@ export async function createReservation(
         `;
         const user = await transaction.user.findUnique({
           where: { id: userId },
-          select: { id: true, weeklyQuota: true, penaltyUntil: true },
+          select: {
+            id: true,
+            status: true,
+            penaltyUntil: true,
+            role: true,
+            isActive: true,
+            blockNumber: true,
+            apartmentNumber: true,
+          },
         });
 
         if (!user) {
           return { success: false, reason: "USER_NOT_FOUND" };
         }
 
-        if (user.penaltyUntil && user.penaltyUntil > new Date()) {
+        const now = new Date();
+        if (!isReservationDateAllowed(request.date, now)) {
+          return { success: false, reason: "DATE_OUT_OF_RANGE" };
+        }
+
+        if (user.status === "PENDING") {
+          await recordDeniedAccess(transaction, userId, "reservation:create");
+          return { success: false, reason: "ACCOUNT_PENDING" };
+        }
+        if (user.status === "REJECTED") {
+          await recordDeniedAccess(transaction, userId, "reservation:create");
+          return { success: false, reason: "ACCOUNT_REJECTED" };
+        }
+        if (
+          !user.isActive ||
+          user.role !== "RESIDENT" ||
+          !user.blockNumber.trim() ||
+          !user.apartmentNumber.trim()
+        ) {
+          await recordDeniedAccess(transaction, userId, "reservation:create");
+          return { success: false, reason: "ACCOUNT_UNAUTHORIZED" };
+        }
+
+        if (user.penaltyUntil && user.penaltyUntil > now) {
           return { success: false, reason: "PENALTY_ACTIVE" };
         }
 
@@ -169,7 +269,6 @@ export async function createReservation(
             id: true,
             type: true,
             status: true,
-            durationMinutes: true,
             name: true,
             code: true,
           },
@@ -180,15 +279,16 @@ export async function createReservation(
         }
 
         const endTime = new Date(
-          startTime.getTime() + machine.durationMinutes * 60_000,
+          startTime.getTime() + MACHINE_CYCLE.washMinutes * 60_000,
         );
+        const blockEndTime = new Date(startTime.getTime() + BLOCK_MILLISECONDS);
         const { start: openingTime, end: closingTime } =
           getAvailabilityTimeBounds(request.date);
 
         if (
-          startTime <= new Date() ||
+          startTime <= now ||
           startTime < openingTime ||
-          endTime > closingTime ||
+          blockEndTime > closingTime ||
           (startTime.getTime() - openingTime.getTime()) % SLOT_MILLISECONDS !==
             0
         ) {
@@ -198,12 +298,12 @@ export async function createReservation(
         const machineConflict = await transaction.reservation.findFirst({
           where: {
             machineId: machine.id,
-            status: { notIn: ["CANCELLED", "NO_SHOW"] },
+            status: { notIn: ["CANCELLED", "CANCELLED_FAULT", "NO_SHOW"] },
             startTime: {
-              lt: new Date(endTime.getTime() + BUFFER_MILLISECONDS),
+              lt: blockEndTime,
             },
             endTime: {
-              gt: new Date(startTime.getTime() - BUFFER_MILLISECONDS),
+              gt: new Date(startTime.getTime() - UNLOAD_MILLISECONDS),
             },
           },
           select: { id: true },
@@ -213,37 +313,34 @@ export async function createReservation(
           return { success: false, reason: "MACHINE_CONFLICT" };
         }
 
-        if (machine.type === "WASHER") {
-          const anotherWasherReservation =
-            await transaction.reservation.findFirst({
-              where: {
-                userId,
-                machineId: { not: machine.id },
-                status: { notIn: ["CANCELLED", "NO_SHOW"] },
-                startTime: { lt: endTime },
-                endTime: { gt: startTime },
-                machine: { type: MachineType.WASHER },
-              },
-              select: { id: true },
-            });
+        const existingTypeReservation = await transaction.reservation.findFirst(
+          {
+            where: {
+              userId,
+              status: { in: ["CONFIRMED", "REASSIGNED_FAULT", "SWAPPED"] },
+              endTime: { gt: now },
+              machine: { type: machine.type },
+            },
+            select: { id: true },
+          },
+        );
 
-          if (anotherWasherReservation) {
-            return { success: false, reason: "WASHER_CONFLICT" };
-          }
+        if (existingTypeReservation) {
+          return { success: false, reason: "TYPE_RESERVATION_EXISTS" };
         }
 
-        const week = getAvailabilityWeekBounds(request.date);
-        const weeklyReservations = await transaction.reservation.count({
+        const month = getAvailabilityMonthBounds(request.date);
+        const monthlyTypeReservations = await transaction.reservation.count({
           where: {
             userId,
-            status: { notIn: ["CANCELLED", "NO_SHOW"] },
-            startTime: { gte: week.start, lt: week.end },
+            status: { notIn: ["CANCELLED", "CANCELLED_FAULT", "NO_SHOW"] },
+            startTime: { gte: month.start, lt: month.end },
             machine: { type: machine.type },
           },
         });
 
-        if (hasReachedWeeklyQuota(weeklyReservations, user.weeklyQuota)) {
-          return { success: false, reason: "WEEKLY_QUOTA" };
+        if (hasReachedMonthlyReservationQuota(monthlyTypeReservations)) {
+          return { success: false, reason: "MONTHLY_QUOTA" };
         }
 
         const reservation = await transaction.reservation.create({
@@ -253,6 +350,7 @@ export async function createReservation(
             startTime,
             endTime,
             checkInCode: await generateCheckInCode(transaction),
+            verificationCode: await generateVerificationCode(transaction),
           },
           select: { id: true },
         });
@@ -275,9 +373,13 @@ export async function createReservation(
         return { success: true, reservationId: reservation.id };
       });
     } catch (error) {
-      if (!isCheckInCodeConflict(error) || attempt === 2) {
-        throw error;
+      if (isMachineSlotConflict(error)) {
+        return { success: false, reason: "MACHINE_CONFLICT" };
       }
+      if (isCheckInCodeConflict(error) && attempt < 2) {
+        continue;
+      }
+      throw error;
     }
   }
 
@@ -291,6 +393,29 @@ export async function checkInReservation(
   now = new Date(),
 ): Promise<CheckInResult> {
   return prisma.$transaction(async (transaction) => {
+    await transaction.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
+    const user = await transaction.user.findUnique({
+      where: { id: userId },
+      select: {
+        isActive: true,
+        role: true,
+        status: true,
+        blockNumber: true,
+        apartmentNumber: true,
+      },
+    });
+    if (
+      !user ||
+      !user.isActive ||
+      user.role !== "RESIDENT" ||
+      user.status !== "APPROVED" ||
+      !user.blockNumber.trim() ||
+      !user.apartmentNumber.trim()
+    ) {
+      await recordDeniedAccess(transaction, userId, "reservation:check-in");
+      return { success: false, reason: "ACCOUNT_UNAUTHORIZED" };
+    }
+
     await transaction.$queryRaw`
       SELECT "id" FROM "Reservation"
       WHERE "id" = ${reservationId} AND "userId" = ${userId}
@@ -310,7 +435,7 @@ export async function checkInReservation(
     if (!reservation) {
       return { success: false, reason: "RESERVATION_NOT_FOUND" };
     }
-    if (reservation.status !== "CONFIRMED") {
+    if (!["CONFIRMED", "REASSIGNED_FAULT", "SWAPPED"].includes(reservation.status)) {
       return { success: false, reason: "RESERVATION_NOT_CHECK_INABLE" };
     }
     if (reservation.checkedInAt) {
@@ -345,7 +470,11 @@ export async function processNoShowReservations(now = new Date()) {
     const overdueUsers = await transaction.$queryRaw<{ userId: string }[]>`
       SELECT DISTINCT "userId"
       FROM "Reservation"
-      WHERE "status" = 'CONFIRMED'::"ReservationStatus"
+      WHERE "status" IN (
+        'CONFIRMED'::"ReservationStatus",
+        'REASSIGNED_FAULT'::"ReservationStatus",
+        'SWAPPED'::"ReservationStatus"
+      )
         AND "checkedInAt" IS NULL
         AND "startTime" < ${new Date(now.getTime() - CHECK_IN_GRACE_PERIOD_MILLISECONDS)}
       ORDER BY "userId"
@@ -370,7 +499,11 @@ export async function processNoShowReservations(now = new Date()) {
       SELECT "id", "userId"
       FROM "Reservation"
       WHERE "userId" IN (${Prisma.join(userIds)})
-        AND "status" = 'CONFIRMED'::"ReservationStatus"
+        AND "status" IN (
+          'CONFIRMED'::"ReservationStatus",
+          'REASSIGNED_FAULT'::"ReservationStatus",
+          'SWAPPED'::"ReservationStatus"
+        )
         AND "checkedInAt" IS NULL
         AND "startTime" < ${new Date(now.getTime() - CHECK_IN_GRACE_PERIOD_MILLISECONDS)}
       ORDER BY "userId", "startTime", "id"
@@ -387,7 +520,7 @@ export async function processNoShowReservations(now = new Date()) {
     const updatedReservations = await transaction.reservation.updateMany({
       where: {
         id: { in: reservationIds },
-        status: "CONFIRMED",
+        status: { in: ["CONFIRMED", "REASSIGNED_FAULT", "SWAPPED"] },
         checkedInAt: null,
       },
       data: { status: "NO_SHOW" },

@@ -7,12 +7,47 @@ import authConfig from "@/auth.config";
 import { loginSchema } from "@/lib/auth-schemas";
 import { prisma } from "@/lib/prisma";
 import { consumeRateLimit, getClientIp } from "@/lib/rate-limit";
+import { isSessionVersionCurrent } from "@/lib/session-version";
 
 const WINDOW_MINUTES = 15;
 const dummyPasswordHash = bcrypt.hashSync(randomBytes(32).toString("hex"), 10);
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
   ...authConfig,
+  callbacks: {
+    ...authConfig.callbacks,
+    async jwt({ token, user }) {
+      if (user) {
+        token.sub = user.id;
+        token.role = user.role;
+        token.sessionVersion = user.sessionVersion;
+      }
+
+      if (!token.sub) {
+        return token;
+      }
+
+      const currentUser = await prisma.user.findUnique({
+        where: { id: token.sub },
+        select: {
+          sessionVersion: true,
+          role: true,
+        },
+      });
+      if (
+        !currentUser ||
+        !isSessionVersionCurrent(
+          token.sessionVersion,
+          currentUser.sessionVersion,
+        )
+      ) {
+        return null;
+      }
+
+      token.role = currentUser.role;
+      return token;
+    },
+  },
   providers: [
     Credentials({
       credentials: {
@@ -46,6 +81,18 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
 
         const user = await prisma.user.findUnique({
           where: { email },
+          select: {
+            id: true,
+            fullName: true,
+            email: true,
+            passwordHash: true,
+            blockNumber: true,
+            apartmentNumber: true,
+            role: true,
+            status: true,
+            isActive: true,
+            sessionVersion: true,
+          },
         });
         const passwordMatches = await bcrypt.compare(
           password,
@@ -55,8 +102,20 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         if (
           !user ||
           !passwordMatches ||
-          user.blockNumber.toLowerCase() !== blockNumber.toLowerCase() ||
-          user.apartmentNumber.toLowerCase() !== apartmentNumber.toLowerCase()
+          !user.isActive ||
+          user.status === "REJECTED"
+        ) {
+          return null;
+        }
+
+        if (
+          user.role === "RESIDENT" &&
+          (!blockNumber ||
+            !apartmentNumber ||
+            user.blockNumber.trim().toLocaleLowerCase("tr-TR") !==
+              blockNumber.trim().toLocaleLowerCase("tr-TR") ||
+            user.apartmentNumber.trim().toLocaleLowerCase("tr-TR") !==
+              apartmentNumber.trim().toLocaleLowerCase("tr-TR"))
         ) {
           return null;
         }
@@ -71,6 +130,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
           name: user.fullName,
           email: user.email,
           role: user.role,
+          sessionVersion: user.sessionVersion,
         };
       },
     }),

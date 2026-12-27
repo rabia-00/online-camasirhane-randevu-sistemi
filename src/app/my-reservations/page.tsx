@@ -25,10 +25,12 @@ export default async function MyReservationsPage({
         endTime: true,
         status: true,
         checkInCode: true,
+        verificationCode: true,
+        swapCount: true,
         checkedInAt: true,
         maintenanceNotice: true,
         machine: {
-          select: { name: true, code: true, type: true, durationMinutes: true },
+          select: { name: true, code: true, type: true },
         },
       },
     }),
@@ -39,10 +41,13 @@ export default async function MyReservationsPage({
   const past = [];
 
   for (const reservation of reservations) {
-    if (reservation.status === "CONFIRMED" && reservation.startTime > now) {
+    if (
+      ["CONFIRMED", "REASSIGNED_FAULT", "SWAPPED"].includes(reservation.status) &&
+      reservation.startTime > now
+    ) {
       upcoming.push(reservation);
     } else if (
-      reservation.status === "CONFIRMED" &&
+      ["CONFIRMED", "REASSIGNED_FAULT", "SWAPPED"].includes(reservation.status) &&
       reservation.startTime <= now &&
       reservation.endTime > now
     ) {
@@ -54,7 +59,7 @@ export default async function MyReservationsPage({
 
   const messages: Record<string, { error?: string; success?: string }> = {
     cancelled: {
-      success: "Randevunuz iptal edildi ve haftalık kotanız iade edildi.",
+      success: "Randevunuz iptal edildi ve aylık kotanız iade edildi.",
     },
     "invalid-reservation": { error: "Randevu seçimi geçersiz." },
     "rate-limited": {
@@ -62,6 +67,9 @@ export default async function MyReservationsPage({
         "Çok fazla işlem denemesi yapıldı. Lütfen daha sonra tekrar deneyin.",
     },
     RESERVATION_NOT_FOUND: { error: "Randevu bulunamadı." },
+    ACCOUNT_UNAUTHORIZED: {
+      error: "Bu işlem için etkin ve onaylı yurt sakini hesabı gerekir.",
+    },
     RESERVATION_NOT_CANCELLABLE: {
       error: "Bu randevu artık iptal edilemez.",
     },

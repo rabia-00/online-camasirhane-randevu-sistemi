@@ -1,4 +1,10 @@
-import { PrismaClient, Role, MachineType, MachineStatus } from "@prisma/client";
+import {
+  PrismaClient,
+  Role,
+  MachineType,
+  MachineStatus,
+  UserStatus,
+} from "@prisma/client";
 import bcrypt from "bcryptjs";
 
 const prisma = new PrismaClient();
@@ -15,6 +21,8 @@ async function main() {
       blockNumber: "A",
       apartmentNumber: "1",
       role: Role.ADMIN,
+      status: UserStatus.APPROVED,
+      isActive: true,
       weeklyQuota: 7,
     },
     create: {
@@ -24,6 +32,7 @@ async function main() {
       blockNumber: "A",
       apartmentNumber: "1",
       role: Role.ADMIN,
+      status: UserStatus.APPROVED,
       weeklyQuota: 7,
     },
   });
@@ -36,6 +45,8 @@ async function main() {
       blockNumber: "B",
       apartmentNumber: "12",
       role: Role.RESIDENT,
+      status: UserStatus.APPROVED,
+      isActive: true,
       weeklyQuota: 2,
     },
     create: {
@@ -45,6 +56,7 @@ async function main() {
       blockNumber: "B",
       apartmentNumber: "12",
       role: Role.RESIDENT,
+      status: UserStatus.APPROVED,
       weeklyQuota: 2,
     },
   });
@@ -63,7 +75,7 @@ async function main() {
       name: "Yikama Makinesi 2",
       type: MachineType.WASHER,
       capacityKg: 10,
-      durationMinutes: 75,
+      durationMinutes: 60,
       status: MachineStatus.ACTIVE,
     },
     {
@@ -71,7 +83,7 @@ async function main() {
       name: "Kurutma Makinesi 1",
       type: MachineType.DRYER,
       capacityKg: 8,
-      durationMinutes: 50,
+      durationMinutes: 60,
       status: MachineStatus.ACTIVE,
     },
   ];

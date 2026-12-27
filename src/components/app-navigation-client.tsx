@@ -38,8 +38,10 @@ function isCurrentPath(pathname: string, href: string) {
 
 export function AppNavigationClient({
   notificationSnapshot,
+  pushPublicKey,
 }: {
   notificationSnapshot: NotificationSnapshot | null;
+  pushPublicKey: string | null;
 }) {
   const pathname = usePathname();
 
@@ -80,7 +82,10 @@ export function AppNavigationClient({
               })}
             </div>
             {notificationSnapshot && (
-              <NotificationCenter snapshot={notificationSnapshot} />
+              <NotificationCenter
+                pushPublicKey={pushPublicKey}
+                snapshot={notificationSnapshot}
+              />
             )}
           </div>
         </nav>

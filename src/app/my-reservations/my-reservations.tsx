@@ -12,6 +12,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/components/ui/toast-provider";
+import { MACHINE_CYCLE } from "@/lib/machine-cycle";
+import { FaultReportAction, SwapAction, SwapInbox } from "./reservation-actions";
 
 type ReservationItem = {
   id: string;
@@ -19,13 +21,14 @@ type ReservationItem = {
   endTime: Date;
   status: ReservationStatus;
   checkInCode: string;
+  verificationCode: string;
+  swapCount: number;
   checkedInAt: Date | null;
   maintenanceNotice: string | null;
   machine: {
     name: string;
     code: string;
     type: MachineType;
-    durationMinutes: number;
   };
 };
 
@@ -117,7 +120,7 @@ function ReservationCard({
   const cancellationAllowed =
     allowCancellation &&
     startsAt - currentTime >= 30 * 60_000 &&
-    reservation.status === "CONFIRMED";
+    ["CONFIRMED", "REASSIGNED_FAULT", "SWAPPED"].includes(reservation.status);
 
   useEffect(() => {
     if (!allowCancellation) return;
@@ -133,7 +136,7 @@ function ReservationCard({
   }, [allowCancellation, router, startsAt]);
 
   useEffect(() => {
-    if (reservation.status !== "CONFIRMED") return;
+    if (!["CONFIRMED", "REASSIGNED_FAULT", "SWAPPED"].includes(reservation.status)) return;
 
     const timer = window.setInterval(() => {
       setCurrentTime(Date.now());
@@ -166,7 +169,8 @@ function ReservationCard({
           {reservation.machine.type === MachineType.WASHER
             ? "Yıkama"
             : "Kurutma"}{" "}
-          · {reservation.machine.durationMinutes} dakika
+          · {Math.round((endTime.getTime() - startTime.getTime()) / 60_000)} dk
+          yıkama + {MACHINE_CYCLE.unloadMinutes} dk boşaltma
         </p>
       </CardHeader>
       <CardContent>
@@ -182,20 +186,43 @@ function ReservationCard({
             {reservation.maintenanceNotice}
           </p>
         )}
-        {reservation.status === "CONFIRMED" && (
+        {["CONFIRMED", "REASSIGNED_FAULT", "SWAPPED"].includes(
+          reservation.status,
+        ) && (
           <p className="mt-3 text-sm">
-            Onay kodunuz:{" "}
+            Check-in kodunuz:{" "}
             <span className="font-bold tabular-nums tracking-widest">
               {reservation.checkInCode}
             </span>
           </p>
         )}
-        {reservation.status === "CONFIRMED" && reservation.checkedInAt && (
+        {["CONFIRMED", "REASSIGNED_FAULT", "SWAPPED"].includes(
+          reservation.status,
+        ) &&
+          currentTime <= endTime.getTime() + MACHINE_CYCLE.unloadMinutes * 60_000 && (
+            <div className="mt-3 rounded-md border p-3">
+              <p className="text-sm">
+                Doğrulama fişi:{" "}
+                <span className="font-bold tracking-widest">
+                  {reservation.verificationCode}
+                </span>
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Bu kod çamaşırhanede randevunun sana ait olduğunu doğrulamak
+                için tekil fiştir; iptal veya takas durumunda yenilenir.
+              </p>
+            </div>
+          )}
+        {["CONFIRMED", "REASSIGNED_FAULT", "SWAPPED"].includes(
+          reservation.status,
+        ) && reservation.checkedInAt && (
           <p className="mt-3 text-sm font-medium text-primary">
             Check-in tamamlandı
           </p>
         )}
-        {reservation.status === "CONFIRMED" &&
+        {["CONFIRMED", "REASSIGNED_FAULT", "SWAPPED"].includes(
+          reservation.status,
+        ) &&
           !reservation.checkedInAt &&
           checkInWindowOpen && (
             <form action={checkInReservationAction} className="mt-4 space-y-3">
@@ -244,11 +271,31 @@ function ReservationCard({
                 Başlangıca 30 dakikadan az kaldığı için iptal edilemez.
               </p>
             )}
+            {["CONFIRMED", "REASSIGNED_FAULT", "SWAPPED"].includes(
+              reservation.status,
+            ) &&
+              reservation.swapCount < 1 &&
+              startsAt - currentTime >= 30 * 60_000 && (
+                <SwapAction reservationId={reservation.id} />
+              )}
           </div>
         )}
+        {["CONFIRMED", "REASSIGNED_FAULT", "SWAPPED"].includes(
+          reservation.status,
+        ) &&
+          reservation.status !== "REASSIGNED_FAULT" &&
+          currentTime >= startsAt - 30 * 60_000 &&
+          currentTime <= endTime.getTime() + MACHINE_CYCLE.unloadMinutes * 60_000 && (
+            <FaultReportAction reservationId={reservation.id} />
+          )}
         {reservation.status === "CANCELLED" && (
           <p className="mt-3 text-sm font-medium text-muted-foreground">
             İptal edildi
+          </p>
+        )}
+        {reservation.status === "CANCELLED_FAULT" && (
+          <p className="mt-3 text-sm font-medium text-muted-foreground">
+            Makine arızası nedeniyle iptal edildi; aylık hakkınız iade edildi.
           </p>
         )}
         {reservation.status === "COMPLETED" && (
@@ -257,7 +304,9 @@ function ReservationCard({
           </p>
         )}
         {!allowCancellation &&
-          reservation.status === "CONFIRMED" &&
+          ["CONFIRMED", "REASSIGNED_FAULT", "SWAPPED"].includes(
+            reservation.status,
+          ) &&
           startTime.getTime() <= currentTime &&
           endTime.getTime() > currentTime && <Countdown endTime={endTime} />}
       </CardContent>
@@ -295,11 +344,11 @@ export function MyReservations({
   return (
     <main className="mx-auto min-h-screen max-w-4xl px-4 py-8 sm:px-6 sm:py-12">
       <header className="mb-6">
-        <p className="text-sm font-semibold text-primary">Sakin paneli</p>
         <h1 className="mt-2 text-3xl font-bold text-foreground">
           Randevularım
         </h1>
       </header>
+      <SwapInbox />
       <div
         aria-label="Randevu durumu"
         className="mb-6 flex flex-wrap gap-2"

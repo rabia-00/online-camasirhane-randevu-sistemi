@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomInt, randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { MachineType, PrismaClient, Role } from "@prisma/client";
@@ -31,7 +31,7 @@ import { consumeRateLimit } from "@/lib/rate-limit";
 const prisma = new PrismaClient();
 
 function futureDate() {
-  const date = new Date(Date.now() + 14 * 24 * 60 * 60_000);
+  const date = new Date(Date.now() + 24 * 60 * 60_000);
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: LAUNDRY_SCHEDULE.timeZone,
     year: "numeric",
@@ -60,6 +60,7 @@ async function createFixtures({
           blockNumber: "T",
           apartmentNumber: String(index + 1),
           role: Role.RESIDENT,
+          status: "APPROVED",
           weeklyQuota,
           penaltyUntil,
         },
@@ -109,12 +110,34 @@ async function createFixtures({
   };
 }
 
-function request(machineId: string, date: string, minutesAfterOpening: number) {
+function slotStart(date: string, slotIndex: number) {
   const opening = getAvailabilityTimeBounds(date).start;
-  const startTime = new Date(
-    opening.getTime() + minutesAfterOpening * 60_000,
-  ).toISOString();
+  return new Date(
+    opening.getTime() +
+      slotIndex * LAUNDRY_SCHEDULE.slotIntervalMinutes * 60_000,
+  );
+}
+
+function request(machineId: string, date: string, slotIndex: number) {
+  const startTime = slotStart(date, slotIndex).toISOString();
   return reservationRequestSchema.parse({ machineId, date, startTime });
+}
+
+async function uniqueCheckInCode() {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const code = randomInt(0, 1_000_000).toString().padStart(6, "0");
+    const existing = await prisma.reservation.findUnique({
+      where: { checkInCode: code },
+      select: { id: true },
+    });
+    if (!existing) return code;
+  }
+
+  throw new Error("Could not generate an available integration-test code.");
+}
+
+function uniqueVerificationCode() {
+  return `KYK-CH-${randomUUID().replace(/-/g, "").slice(0, 12).toUpperCase()}`;
 }
 
 test("enforces the rate limit window atomically and resets expired windows", async (t) => {
@@ -144,7 +167,7 @@ test("allows only one of concurrent requests for the same machine and slot", asy
     fixtures.users.map((user) =>
       createReservation(
         user.id,
-        request(fixtures.washers[0].id, fixtures.date, 120),
+        request(fixtures.washers[0].id, fixtures.date, 1),
       ),
     ),
   );
@@ -155,80 +178,186 @@ test("allows only one of concurrent requests for the same machine and slot", asy
     ["MACHINE_CONFLICT"],
   );
 
+  const winningUserIndex = results.findIndex((result) => result.success);
+  const userWithoutReservation = fixtures.users[1 - winningUserIndex];
   const firstSlotRetry = await createReservation(
-    fixtures.users[1].id,
-    request(fixtures.washers[0].id, fixtures.date, 180),
+    userWithoutReservation.id,
+    request(fixtures.washers[0].id, fixtures.date, 1),
   );
   const bufferBoundary = await createReservation(
-    fixtures.users[1].id,
-    request(fixtures.washers[0].id, fixtures.date, 195),
+    userWithoutReservation.id,
+    request(fixtures.washers[0].id, fixtures.date, 2),
   );
   assert.deepEqual(firstSlotRetry, {
     success: false,
     reason: "MACHINE_CONFLICT",
   });
   assert.equal(bufferBoundary.success, true);
+
+  const offGridRequest = reservationRequestSchema.parse({
+    machineId: fixtures.washers[0].id,
+    date: fixtures.date,
+    startTime: new Date(
+      getAvailabilityTimeBounds(fixtures.date).start.getTime() + 15 * 60_000,
+    ).toISOString(),
+  });
+  assert.deepEqual(
+    await createReservation(userWithoutReservation.id, offGridRequest),
+    { success: false, reason: "INVALID_SLOT" },
+  );
 });
 
-test("serializes concurrent reservations against the same weekly quota", async (t) => {
+test("database rejects a direct reservation inside an occupied 70-minute block", async (t) => {
+  const fixtures = await createFixtures({ userCount: 2 });
+  t.after(() => fixtures.cleanup());
+  const startTime = slotStart(fixtures.date, 1);
+  const booking = await createReservation(
+    fixtures.users[0].id,
+    request(fixtures.washers[0].id, fixtures.date, 1),
+  );
+  assert.equal(booking.success, true);
+
+  await assert.rejects(
+    prisma.reservation.create({
+      data: {
+        userId: fixtures.users[1].id,
+        machineId: fixtures.washers[0].id,
+        startTime,
+        endTime: new Date(startTime.getTime() + 60 * 60_000),
+        checkInCode: await uniqueCheckInCode(),
+        verificationCode: uniqueVerificationCode(),
+      },
+    }),
+    (error: unknown) =>
+      error instanceof Error &&
+      error.message.includes("Reservation_machine_70_minute_slot_exclusion"),
+  );
+});
+
+test("serializes concurrent reservations to one active booking per machine type", async (t) => {
   const fixtures = await createFixtures({ weeklyQuota: 1 });
   t.after(() => fixtures.cleanup());
 
-  const results = await Promise.all([
-    createReservation(
-      fixtures.users[0].id,
-      request(fixtures.washers[0].id, fixtures.date, 120),
+  const results = await Promise.all(
+    [1, 2, 3, 4, 5].map((slotIndex, index) =>
+      createReservation(
+        fixtures.users[0].id,
+        request(
+          fixtures.washers[index % fixtures.washers.length].id,
+          fixtures.date,
+          slotIndex,
+        ),
+      ),
     ),
-    createReservation(
-      fixtures.users[0].id,
-      request(fixtures.washers[1].id, fixtures.date, 300),
-    ),
-  ]);
+  );
 
   assert.equal(results.filter((result) => result.success).length, 1);
   assert.deepEqual(
     results.filter((result) => !result.success).map((result) => result.reason),
-    ["WEEKLY_QUOTA"],
+    Array(4).fill("TYPE_RESERVATION_EXISTS"),
   );
 });
 
-test("enforces weekly per-type quota and excludes cancelled reservations", async (t) => {
+test("blocks reservations for pending and rejected accounts", async (t) => {
+  const fixtures = await createFixtures();
+  t.after(() => fixtures.cleanup());
+  const user = fixtures.users[0];
+  const reservationRequest = request(fixtures.washers[0].id, fixtures.date, 1);
+
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { status: "PENDING" },
+  });
+  assert.deepEqual(await createReservation(user.id, reservationRequest), {
+    success: false,
+    reason: "ACCOUNT_PENDING",
+  });
+
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { status: "REJECTED" },
+  });
+  assert.deepEqual(await createReservation(user.id, reservationRequest), {
+    success: false,
+    reason: "ACCOUNT_REJECTED",
+  });
+});
+
+test("applies separate monthly quotas to washers and dryers and excludes cancelled reservations", async (t) => {
   const fixtures = await createFixtures({ weeklyQuota: 2 });
   t.after(() => fixtures.cleanup());
+  const userId = fixtures.users[0].id;
+  const completedReservations: { id: string }[] = [];
 
-  const first = await createReservation(
-    fixtures.users[0].id,
-    request(fixtures.washers[0].id, fixtures.date, 120),
-  );
-  const second = await createReservation(
-    fixtures.users[0].id,
-    request(fixtures.washers[1].id, fixtures.date, 300),
-  );
-  const third = await createReservation(
-    fixtures.users[0].id,
-    request(fixtures.washers[2].id, fixtures.date, 480),
-  );
-  const dryerReservation = await createReservation(
-    fixtures.users[0].id,
-    request(fixtures.dryer.id, fixtures.date, 120),
-  );
-
-  assert.equal(first.success, true);
-  assert.equal(second.success, true);
-  assert.deepEqual(third, { success: false, reason: "WEEKLY_QUOTA" });
-  assert.equal(dryerReservation.success, true);
-
-  if (first.success) {
-    await prisma.reservation.update({
-      where: { id: first.reservationId },
-      data: { status: "CANCELLED" },
-    });
+  for (const machine of [fixtures.washers[0], fixtures.dryer]) {
+    for (const slotIndex of [1, 2, 3, 4]) {
+      const startTime = slotStart(fixtures.date, slotIndex);
+      completedReservations.push(
+        await prisma.reservation.create({
+          data: {
+            userId,
+            machineId: machine.id,
+            startTime,
+            endTime: new Date(startTime.getTime() + 60 * 60_000),
+            status: "COMPLETED",
+            checkInCode: await uniqueCheckInCode(),
+            verificationCode: uniqueVerificationCode(),
+          },
+          select: { id: true },
+        }),
+      );
+    }
   }
-  const afterCancellation = await createReservation(
-    fixtures.users[0].id,
-    request(fixtures.washers[2].id, fixtures.date, 480),
+
+  const fifthWasherReservation = await createReservation(
+    userId,
+    request(fixtures.washers[1].id, fixtures.date, 5),
   );
-  assert.equal(afterCancellation.success, true);
+  const fifthDryerReservation = await createReservation(
+    userId,
+    request(fixtures.dryer.id, fixtures.date, 5),
+  );
+  assert.deepEqual(fifthWasherReservation, {
+    success: false,
+    reason: "MONTHLY_QUOTA",
+  });
+  assert.deepEqual(fifthDryerReservation, {
+    success: false,
+    reason: "MONTHLY_QUOTA",
+  });
+
+  await Promise.all(
+    [completedReservations[0], completedReservations[4]].map((reservation) =>
+      prisma.reservation.update({
+        where: { id: reservation.id },
+        data: { status: "CANCELLED" },
+      }),
+    ),
+  );
+  const washerAfterCancellation = await createReservation(
+    userId,
+    request(fixtures.washers[1].id, fixtures.date, 5),
+  );
+  const dryerAfterCancellation = await createReservation(
+    userId,
+    request(fixtures.dryer.id, fixtures.date, 5),
+  );
+  assert.equal(washerAfterCancellation.success, true);
+  assert.equal(dryerAfterCancellation.success, true);
+  assert.deepEqual(
+    await createReservation(
+      userId,
+      request(fixtures.washers[2].id, fixtures.date, 6),
+    ),
+    { success: false, reason: "TYPE_RESERVATION_EXISTS" },
+  );
+  assert.deepEqual(
+    await createReservation(
+      userId,
+      request(fixtures.dryer.id, fixtures.date, 6),
+    ),
+    { success: false, reason: "TYPE_RESERVATION_EXISTS" },
+  );
 });
 
 test("cancels an eligible reservation, frees its slot, and returns quota", async (t) => {
@@ -237,7 +366,7 @@ test("cancels an eligible reservation, frees its slot, and returns quota", async
 
   const first = await createReservation(
     fixtures.users[0].id,
-    request(fixtures.washers[0].id, fixtures.date, 120),
+    request(fixtures.washers[0].id, fixtures.date, 1),
   );
   assert.equal(first.success, true);
   if (!first.success) return;
@@ -263,14 +392,13 @@ test("cancels an eligible reservation, frees its slot, and returns quota", async
     .find((machine) => machine.id === fixtures.washers[0].id)
     ?.slots.find(
       (slot) =>
-        slot.startTime.getTime() ===
-        getAvailabilityTimeBounds(fixtures.date).start.getTime() + 120 * 60_000,
+        slot.startTime.getTime() === slotStart(fixtures.date, 1).getTime(),
     );
   assert.equal(releasedSlot?.status, "AVAILABLE");
 
   const replacement = await createReservation(
     fixtures.users[0].id,
-    request(fixtures.washers[0].id, fixtures.date, 120),
+    request(fixtures.washers[0].id, fixtures.date, 1),
   );
   assert.equal(replacement.success, true);
 });
@@ -283,7 +411,7 @@ test("blocks active penalties and overlapping reservations on another washer", a
 
   const penalized = await createReservation(
     fixtures.users[0].id,
-    request(fixtures.washers[0].id, fixtures.date, 120),
+    request(fixtures.washers[0].id, fixtures.date, 1),
   );
   assert.deepEqual(penalized, { success: false, reason: "PENALTY_ACTIVE" });
 
@@ -293,17 +421,17 @@ test("blocks active penalties and overlapping reservations on another washer", a
   });
   const first = await createReservation(
     fixtures.users[0].id,
-    request(fixtures.washers[0].id, fixtures.date, 120),
+    request(fixtures.washers[0].id, fixtures.date, 1),
   );
   const overlapping = await createReservation(
     fixtures.users[0].id,
-    request(fixtures.washers[1].id, fixtures.date, 120),
+    request(fixtures.washers[1].id, fixtures.date, 1),
   );
 
   assert.equal(first.success, true);
   assert.deepEqual(overlapping, {
     success: false,
-    reason: "WASHER_CONFLICT",
+    reason: "TYPE_RESERVATION_EXISTS",
   });
 });
 
@@ -313,11 +441,11 @@ test("creates unique six-digit codes and checks in only with the right code in t
 
   const first = await createReservation(
     fixtures.users[0].id,
-    request(fixtures.washers[0].id, fixtures.date, 120),
+    request(fixtures.washers[0].id, fixtures.date, 1),
   );
   const second = await createReservation(
     fixtures.users[0].id,
-    request(fixtures.washers[1].id, fixtures.date, 300),
+    request(fixtures.dryer.id, fixtures.date, 1),
   );
   assert.equal(first.success, true);
   assert.equal(second.success, true);
@@ -381,33 +509,39 @@ test("marks missed reservations no-show, frees slots, and applies the 7-day pena
   const fixtures = await createFixtures({ userCount: 2, weeklyQuota: 3 });
   t.after(() => fixtures.cleanup());
 
+  const firstStart = slotStart(fixtures.date, 1).getTime();
   const firstMissed = await createReservation(
     fixtures.users[0].id,
-    request(fixtures.washers[0].id, fixtures.date, 120),
-  );
-  const secondMissed = await createReservation(
-    fixtures.users[0].id,
-    request(fixtures.washers[1].id, fixtures.date, 300),
+    request(fixtures.washers[0].id, fixtures.date, 1),
   );
   const singleMissed = await createReservation(
     fixtures.users[1].id,
-    request(fixtures.dryer.id, fixtures.date, 120),
+    request(fixtures.dryer.id, fixtures.date, 1),
   );
   assert.equal(firstMissed.success, true);
-  assert.equal(secondMissed.success, true);
   assert.equal(singleMissed.success, true);
-  if (!firstMissed.success || !secondMissed.success || !singleMissed.success) {
+  if (!firstMissed.success || !singleMissed.success) {
     return;
   }
 
-  const firstStart =
-    getAvailabilityTimeBounds(fixtures.date).start.getTime() + 120 * 60_000;
-  const secondStart =
-    getAvailabilityTimeBounds(fixtures.date).start.getTime() + 300 * 60_000;
+  const firstNoShowTime = new Date(firstStart + 15 * 60_000 + 1);
+  assert.deepEqual(await processNoShowReservations(firstNoShowTime), {
+    processedCount: 2,
+    penalizedUserCount: 0,
+  });
+
+  const secondMissed = await createReservation(
+    fixtures.users[0].id,
+    request(fixtures.washers[1].id, fixtures.date, 2),
+  );
+  assert.equal(secondMissed.success, true);
+  if (!secondMissed.success) return;
+
+  const secondStart = slotStart(fixtures.date, 2).getTime();
   const now = new Date(secondStart + 15 * 60_000 + 1);
 
   const result = await processNoShowReservations(now);
-  assert.deepEqual(result, { processedCount: 3, penalizedUserCount: 1 });
+  assert.deepEqual(result, { processedCount: 1, penalizedUserCount: 1 });
   const [missedStatuses, penalizedUser, unpenalizedUser] = await Promise.all([
     prisma.reservation.findMany({
       where: {
@@ -450,18 +584,18 @@ test("marks missed reservations no-show, frees slots, and applies the 7-day pena
 
   const replacement = await createReservation(
     fixtures.users[1].id,
-    request(fixtures.washers[0].id, fixtures.date, 120),
+    request(fixtures.washers[0].id, fixtures.date, 1),
   );
   assert.equal(replacement.success, true);
 });
 
-test("closes a critically reported machine, moves its booking, and reactivates it when resolved", async (t) => {
+test("closes a critically reported machine, cancels its booking, and reactivates it when resolved", async (t) => {
   const fixtures = await createFixtures();
   t.after(() => fixtures.cleanup());
 
   const booking = await createReservation(
     fixtures.users[0].id,
-    request(fixtures.washers[0].id, fixtures.date, 120),
+    request(fixtures.washers[0].id, fixtures.date, 1),
   );
   assert.equal(booking.success, true);
   if (!booking.success) return;
@@ -486,11 +620,10 @@ test("closes a critically reported machine, moves its booking, and reactivates i
     }),
   ]);
   assert.equal(machine.status, "OUT_OF_ORDER");
-  assert.equal(reservation.machineId, fixtures.washers[1].id);
-  assert.equal(reservation.status, "CONFIRMED");
-  assert.match(reservation.maintenanceNotice ?? "", /aktarıldı/);
-  assert.equal(report.relocatedReservations, 1);
-  assert.equal(report.cancelledReservations, 0);
+  assert.equal(reservation.machineId, fixtures.washers[0].id);
+  assert.equal(reservation.status, "CANCELLED");
+  assert.match(reservation.maintenanceNotice ?? "", /iptal edildi/);
+  assert.equal(report.cancelledReservations, 1);
 
   const resolution = await updateMaintenanceReportStatus(
     report.reportId,
@@ -540,43 +673,18 @@ test("records a non-critical fault without closing the machine", async (t) => {
   assert.equal(savedReport?.severity, "NON_CRITICAL");
 });
 
-test("cancels a critical-report booking with a notice when no alternative machine is available", async (t) => {
-  const fixtures = await createFixtures();
-  const otherWashers = await prisma.machine.findMany({
-    where: { type: MachineType.WASHER, id: { not: fixtures.washers[0].id } },
-    select: { id: true, status: true },
-  });
-  t.after(async () => {
-    try {
-      await Promise.all(
-        otherWashers.map(({ id, status }) =>
-          prisma.machine.update({ where: { id }, data: { status } }),
-        ),
-      );
-    } finally {
-      await fixtures.cleanup();
-    }
-  });
-  await prisma.machine.updateMany({
-    where: { id: { in: otherWashers.map(({ id }) => id) } },
-    data: { status: "OUT_OF_ORDER" },
-  });
-  const fixtureAlternatives = await prisma.machine.findMany({
-    where: { id: { in: fixtures.washers.slice(1).map(({ id }) => id) } },
-    select: { status: true },
-  });
-  assert.equal(fixtureAlternatives.length, 2);
-  assert.equal(
-    fixtureAlternatives.every(({ status }) => status === "OUT_OF_ORDER"),
-    true,
+test("cancels every confirmed booking for a critical fault even when alternatives exist", async (t) => {
+  const fixtures = await createFixtures({ userCount: 2 });
+  t.after(() => fixtures.cleanup());
+  const bookings = await Promise.all(
+    fixtures.users.map((user, index) =>
+      createReservation(
+        user.id,
+        request(fixtures.washers[0].id, fixtures.date, index + 1),
+      ),
+    ),
   );
-
-  const booking = await createReservation(
-    fixtures.users[0].id,
-    request(fixtures.washers[0].id, fixtures.date, 120),
-  );
-  assert.equal(booking.success, true);
-  if (!booking.success) return;
+  assert.ok(bookings.every((booking) => booking.success));
 
   const report = await createMaintenanceReport(fixtures.users[0].id, {
     machineId: fixtures.washers[0].id,
@@ -586,24 +694,31 @@ test("cancels a critical-report booking with a notice when no alternative machin
   });
   assert.equal(report.success, true);
   if (!report.success) return;
-  assert.equal(report.relocatedReservations, 0);
-  assert.equal(report.cancelledReservations, 1);
+  assert.equal(report.cancelledReservations, 2);
 
-  const reservation = await prisma.reservation.findUniqueOrThrow({
-    where: { id: booking.reservationId },
+  const reservations = await prisma.reservation.findMany({
+    where: { machineId: fixtures.washers[0].id },
     select: { status: true, maintenanceNotice: true },
   });
-  assert.equal(reservation.status, "CANCELLED");
-  assert.match(reservation.maintenanceNotice ?? "", /iptal edildi/);
+  assert.equal(reservations.length, 2);
+  assert.ok(reservations.every(({ status }) => status === "CANCELLED"));
+  assert.ok(
+    reservations.every(({ maintenanceNotice }) =>
+      /iptal edildi/.test(maintenanceNotice ?? ""),
+    ),
+  );
   assert.equal(
     await prisma.notification.count({
       where: {
-        reservationId: booking.reservationId,
-        userId: fixtures.users[0].id,
+        reservationId: {
+          in: bookings.flatMap((booking) =>
+            booking.success ? [booking.reservationId] : [],
+          ),
+        },
         type: "MAINTENANCE_CANCELLATION",
       },
     }),
-    1,
+    2,
   );
 });
 
@@ -613,7 +728,7 @@ test("creates idempotent reservation notifications with scoped read actions and 
 
   const booking = await createReservation(
     fixtures.users[0].id,
-    request(fixtures.washers[0].id, fixtures.date, 120),
+    request(fixtures.washers[0].id, fixtures.date, 1),
   );
   assert.equal(booking.success, true);
   if (!booking.success) return;

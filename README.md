@@ -5,12 +5,19 @@ Yurt, apart ve site ortak çamaşırhanelerindeki makine kullanımını adil, ç
 ## Özellikler
 
 - E-posta, parola ve daire bilgileriyle kayıt/giriş; sakin ve yönetici rolleri.
+- Yeni sakin hesapları yönetici onayına kadar beklemede tutulur; oda başına onaylı ve aktif kullanıcı kontenjanı 5 kişiyle sınırlandırılır.
+- SMTP üzerinden e-posta doğrulamalı parola sıfırlama bağlantısı; parola sıfırlanınca mevcut oturumlar iptal edilir.
 - Makine envanteri, kapasite, program süresi ve durum bilgileri.
-- İstanbul saat dilimine göre 07:00–23:00 çalışma saatleri, 15 dakikalık slot ve tampon süreleriyle rezervasyon.
-- Atomik rezervasyon oluşturma, haftalık kota, çakışma ve ceza kontrolleri.
+- İstanbul saat dilimine göre 07:00–23:00 çalışma saatleri; makinelerde 60 dakika yıkama + 10 dakika boşaltma, 70 dakikalık ardışık slotlar ve bugün/sonraki iki gün için rezervasyon.
+- Atomik rezervasyon oluşturma, kullanıcı başına makine türü başına aylık 4 hak, aynı türde tek aktif/gelecek randevu, çakışma ve ceza kontrolleri.
 - Randevu iptali, 6 haneli check-in kodu ve no-show işleme.
-- Arıza bildirimi; kritik arızada makineyi kapatma ve ileri tarihli rezervasyonları aktarma/iptal etme.
+- Her randevu için kriptografik rastgele, görevli doğrulama fişi; iptal/takasla eski kod geçersizleşir.
+- Aynı günle sınırlı, 30 dakika kuralı ve tek kullanımlık takas; farklı günler arasında takas yapılmaz.
+- Aktif randevuda arıza bildirimi, ortak havuzdan yedek makineye taşıma veya arıza kaynaklı iptal/kota iadesi.
+- Makine kullanım rehberi, takas ve arıza yönetimi; kritik API işlemlerinde etkin/onaylı sakin doğrulaması ve denetim kaydı.
+- Arıza bildirimi; kritik arızada makineyi kapatma ve makinedeki onaylı randevuları iptal etme.
 - Randevu, hatırlatma, bitiş ve arıza iptali bildirimleri.
+- Randevu hatırlatmaları için Web Push bildirimleri (kullanıcı izniyle).
 - Yönetici analitiği, makine/arıza raporları ve CSV dışa aktarma.
 - Giriş ve randevu işlemlerinde rate limiting; API ve cron uç noktalarında yetkilendirme.
 
@@ -35,16 +42,27 @@ Bağımlılık kilidi `package-lock.json` dosyasındadır. Bu fazın yerel doğr
    npm ci
    ```
 
-4. `.env.example` dosyasını `.env` olarak kopyalayın. `DATABASE_URL` değerini yerel PostgreSQL ayarlarınıza göre düzenleyin; `AUTH_SECRET` ve `CRON_SECRET` için birbirinden farklı, güçlü rastgele değerler üretin:
+4. `.env.example` dosyasını `.env` olarak kopyalayın. `DATABASE_URL` değerini yerel PostgreSQL ayarlarınıza göre düzenleyin. Oda başına kapasite uygulama tarafından 5 kişi olarak sabitlenmiştir. `AUTH_SECRET` ve `CRON_SECRET` için birbirinden farklı, güçlü rastgele değerler üretin:
 
    ```sh
    node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
    ```
 
+   Parola sıfırlama için ayrıca `APP_URL`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` ve `SMTP_FROM` değerlerini e-posta sağlayıcınızın SMTP bilgileriyle doldurun.
+
+   Telefon push bildirimleri için VAPID anahtarları üretin:
+
+   ```sh
+   npx web-push generate-vapid-keys
+   ```
+
+   Çıkan public key'i `NEXT_PUBLIC_VAPID_PUBLIC_KEY`, private key'i `VAPID_PRIVATE_KEY` değerine ve size ait e-posta adresini `VAPID_SUBJECT` değerine yazın. Private key'i paylaşmayın veya depoya göndermeyin. Üretimde bu değişkenleri HTTPS kullanan barındırma ortamının environment ayarlarına da ekleyin.
+
 5. Şemayı uygulayın ve geliştirme test verilerini yükleyin:
 
    ```sh
    npx prisma migrate dev
+   npx prisma generate
    npx prisma db seed
    ```
 
@@ -58,14 +76,17 @@ Uygulama varsayılan olarak `http://localhost:3000` adresinde açılır. Seed he
 
 ## Ekran akışları
 
-- `/register` ve `/login`: sakin kaydı ve giriş. Kayıtlar sunucu tarafında `RESIDENT` rolüyle oluşturulur.
+- `/register` ve `/login`: sakin kaydı ve giriş. Yeni hesaplar sunucu tarafında `RESIDENT` ve `PENDING` durumuyla oluşturulur; yönetici `/admin` üzerinden onaylar veya reddeder.
+- `/forgot-password` ve `/reset-password`: e-postayla gönderilen, bir saat geçerli ve tek kullanımlık bağlantıyla parola yenileme.
 - `/dashboard`: oturum açmış kullanıcının başlangıç ekranı.
-- `/machines`: makine envanteri ve durumları.
+- `/machines`: makine envanteri, durumları ve her zaman erişilebilir makine kullanım rehberi.
 - `/reservations`: tarih/makine seçimi ve uygun zaman diliminden rezervasyon oluşturma.
-- `/my-reservations`: yaklaşan, aktif ve geçmiş rezervasyonlar; iptal, check-in ve kalan süre.
+- `/my-reservations`: yaklaşan, aktif ve geçmiş rezervasyonlar; iptal, check-in, doğrulama fişi, arıza/yedek makine ve aynı gün takası.
 - `/maintenance`: sakinlerin arıza bildirimi.
-- `/admin`: yalnızca yöneticilere açık envanter, arıza yönetimi ve analitik paneli.
+- `/admin`: yalnızca yöneticilere açık kullanıcı/oda değişikliği onayı, envanter, arıza yönetimi ve analitik paneli.
 - `/api/cron/no-show`: `CRON_SECRET` ile Bearer token doğrulaması yapan zamanlanmış no-show ve bildirim işleyicisi.
+
+Telefonda push almak için HTTPS adresinden giriş yapın ve zil menüsündeki **Telefon bildirimlerini aç** düğmesine basıp tarayıcı iznini verin. iPhone/iPad'de siteyi önce Ana Ekran'a eklemek gerekir (iOS/iPadOS 16.4+). Yerel HTTP adresi telefonda Web Push için uygun değildir; telefonda deneme için HTTPS dağıtımı gerekir. Push yalnızca randevu hatırlatmaları için gönderilir.
 
 Oturum çerezleri HttpOnly ve SameSite=Lax olarak ayarlanır; Secure bayrağı yalnızca üretimde etkindir. Girişte beş başarısız denemeden sonra e-posta anahtarı başına 15 dakika bekleme uygulanır. Randevu başlangıcından 30 dakika öncesine kadar iptal mümkündür; check-in başlangıç saatinden sonraki 15 dakika içinde yapılmalıdır. 30 günde iki no-show, 7 günlük rezervasyon kısıtı doğurur.
 

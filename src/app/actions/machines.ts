@@ -11,6 +11,8 @@ import {
   type MachineActionState,
   updateMachineSchema,
 } from "@/lib/machine-schemas";
+import { cancelConfirmedMachineReservations } from "@/lib/machine-reservations";
+import { MACHINE_CYCLE } from "@/lib/machine-cycle";
 import { prisma } from "@/lib/prisma";
 
 function getFormValue(formData: FormData, key: string) {
@@ -28,6 +30,8 @@ function refreshInventory() {
   invalidateAdminDashboardData();
   revalidatePath("/admin");
   revalidatePath("/machines");
+  revalidatePath("/reservations");
+  revalidatePath("/my-reservations");
 }
 
 function getDuplicateMachineError(error: unknown) {
@@ -48,7 +52,6 @@ export async function createMachineAction(
     name: getFormValue(formData, "name"),
     type: getFormValue(formData, "type"),
     capacityKg: getFormValue(formData, "capacityKg"),
-    durationMinutes: getFormValue(formData, "durationMinutes"),
   });
 
   if (!parsed.success) {
@@ -59,7 +62,12 @@ export async function createMachineAction(
   }
 
   try {
-    await prisma.machine.create({ data: parsed.data });
+    await prisma.machine.create({
+      data: {
+        ...parsed.data,
+        durationMinutes: MACHINE_CYCLE.washMinutes,
+      },
+    });
   } catch (error) {
     if (getDuplicateMachineError(error)) {
       return { error: "Bu makine kodu zaten kullanılıyor." };
@@ -83,10 +91,7 @@ export async function updateMachineAction(
     name: getFormValue(formData, "name"),
     type: getFormValue(formData, "type"),
     capacityKg: getFormValue(formData, "capacityKg"),
-    durationMinutes: getFormValue(formData, "durationMinutes"),
     status: getFormValue(formData, "status"),
-    maintenanceStart: getFormValue(formData, "maintenanceStart"),
-    maintenanceEnd: getFormValue(formData, "maintenanceEnd"),
   });
 
   if (!parsed.success) {
@@ -96,49 +101,40 @@ export async function updateMachineAction(
     };
   }
 
-  const { id, maintenanceStart, maintenanceEnd, ...machineData } = parsed.data;
+  const { id, ...machineData } = parsed.data;
 
   try {
-    const reservations = await prisma.$transaction(async (transaction) => {
-      await transaction.machine.update({
-        where: { id },
-        data: machineData,
-      });
+    const cancelledReservations = await prisma.$transaction(
+      async (transaction) => {
+        await transaction.$queryRaw`
+        SELECT "id" FROM "Machine" WHERE "id" = ${id} FOR UPDATE
+      `;
+        await transaction.machine.update({
+          where: { id },
+          data: {
+            ...machineData,
+            durationMinutes: MACHINE_CYCLE.washMinutes,
+          },
+        });
 
-      if (
-        machineData.status !== "MAINTENANCE" ||
-        !maintenanceStart ||
-        !maintenanceEnd
-      ) {
-        return [];
-      }
+        if (machineData.status === "ACTIVE") {
+          return 0;
+        }
 
-      return transaction.reservation.findMany({
-        where: {
-          machineId: id,
-          status: "CONFIRMED",
-          startTime: { lt: maintenanceEnd },
-          endTime: { gt: maintenanceStart },
-        },
-        select: {
-          id: true,
-          startTime: true,
-          endTime: true,
-          user: { select: { fullName: true } },
-        },
-        orderBy: { startTime: "asc" },
-      });
-    });
+        return cancelConfirmedMachineReservations(
+          transaction,
+          id,
+          machineData.status,
+        );
+      },
+    );
 
     refreshInventory();
     return {
-      success: "Makine bilgileri güncellendi.",
-      reservations: reservations.map((reservation) => ({
-        id: reservation.id,
-        userName: reservation.user.fullName,
-        startTime: reservation.startTime.toISOString(),
-        endTime: reservation.endTime.toISOString(),
-      })),
+      success:
+        machineData.status === "ACTIVE"
+          ? "Makine bilgileri güncellendi ve yeniden kullanıma açıldı."
+          : `Makine ${machineData.status === "MAINTENANCE" ? "bakıma alındı" : "arızalı olarak işaretlendi"}; ${cancelledReservations} randevu iptal edildi.`,
     };
   } catch (error) {
     if (getDuplicateMachineError(error)) {

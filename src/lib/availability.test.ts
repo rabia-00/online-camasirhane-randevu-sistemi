@@ -5,11 +5,29 @@ import {
   calculateMachineAvailability,
   findNextAvailableSlot,
   getAvailabilityDayBounds,
+  getAvailabilityMonthBounds,
   getAvailabilityTimeBounds,
   getAvailabilityWeekBounds,
+  getReservationDateBounds,
+  isReservationDateAllowed,
 } from "@/lib/availability";
 
 const date = "2026-12-24";
+
+test("limits reservations to today and the next two Istanbul calendar days", () => {
+  const now = new Date("2026-12-25T21:30:00.000Z");
+  const bounds = getReservationDateBounds(now);
+
+  assert.deepEqual(bounds, {
+    minDate: "2026-12-26",
+    maxDate: "2026-12-28",
+  });
+  assert.equal(isReservationDateAllowed("2026-12-26", now), true);
+  assert.equal(isReservationDateAllowed("2026-12-28", now), true);
+  assert.equal(isReservationDateAllowed("2026-12-25", now), false);
+  assert.equal(isReservationDateAllowed("2026-12-29", now), false);
+  assert.equal(isReservationDateAllowed("not-a-date", now), false);
+});
 
 test("recommends the earliest available dryer slot at or after washer completion", () => {
   const machines = [
@@ -17,7 +35,6 @@ test("recommends the earliest available dryer slot at or after washer completion
       code: "D-02",
       slots: calculateMachineAvailability({
         date,
-        durationMinutes: 30,
         now: new Date("2026-12-23T00:00:00.000Z"),
         reservations: [],
       }),
@@ -26,7 +43,6 @@ test("recommends the earliest available dryer slot at or after washer completion
       code: "D-01",
       slots: calculateMachineAvailability({
         date,
-        durationMinutes: 30,
         now: new Date("2026-12-23T00:00:00.000Z"),
         reservations: [],
       }),
@@ -39,7 +55,7 @@ test("recommends the earliest available dryer slot at or after washer completion
 
   assert.equal(
     recommendation?.slot.startTime.toISOString(),
-    "2026-12-24T05:15:00.000Z",
+    "2026-12-24T05:10:00.000Z",
   );
   assert.equal(recommendation?.machine.code, "D-01");
 });
@@ -50,7 +66,6 @@ test("does not recommend an occupied or past dryer slot", () => {
       code: "D-01",
       slots: calculateMachineAvailability({
         date,
-        durationMinutes: 60,
         now: new Date("2026-12-24T04:30:00.000Z"),
         reservations: [
           {
@@ -68,7 +83,7 @@ test("does not recommend an occupied or past dryer slot", () => {
 
   assert.equal(
     recommendation?.slot.startTime.toISOString(),
-    "2026-12-24T06:15:00.000Z",
+    "2026-12-24T06:20:00.000Z",
   );
 });
 
@@ -85,81 +100,73 @@ test("returns no dryer recommendation when no eligible slot exists", () => {
 test("generates local workday slots and omits programs ending after closing", () => {
   const slots = calculateMachineAvailability({
     date,
-    durationMinutes: 60,
     reservations: [],
     now: new Date("2026-12-23T00:00:00.000Z"),
   });
 
   assert.equal(slots[0].startTime.toISOString(), "2026-12-24T04:00:00.000Z");
   assert.equal(slots[0].endTime.toISOString(), "2026-12-24T05:00:00.000Z");
+  assert.deepEqual(
+    slots.slice(0, 4).map((slot) => slot.startTime.toISOString()),
+    [
+      "2026-12-24T04:00:00.000Z",
+      "2026-12-24T05:10:00.000Z",
+      "2026-12-24T06:20:00.000Z",
+      "2026-12-24T07:30:00.000Z",
+    ],
+  );
   assert.equal(
     slots[1].startTime.getTime() - slots[0].startTime.getTime(),
-    15 * 60_000,
+    70 * 60_000,
   );
-  assert.equal(slots.at(-1)?.endTime.toISOString(), "2026-12-24T20:00:00.000Z");
+  assert.equal(
+    slots.at(-1)?.startTime.toISOString(),
+    "2026-12-24T18:00:00.000Z",
+  );
+  assert.equal(slots.at(-1)?.endTime.toISOString(), "2026-12-24T19:00:00.000Z");
   assert.ok(
     slots.every((slot) => slot.status === "AVAILABLE" && !slot.disabled),
   );
 });
 
-test("marks past slots disabled and reflects a booking buffer at both edges", () => {
+test("applies the 70-minute occupied interval at both edges", () => {
   const reservation = {
-    startTime: new Date("2026-12-24T08:00:00.000Z"),
-    endTime: new Date("2026-12-24T09:00:00.000Z"),
+    startTime: new Date("2026-12-24T05:10:00.000Z"),
+    endTime: new Date("2026-12-24T06:10:00.000Z"),
   };
   const slots = calculateMachineAvailability({
     date,
-    durationMinutes: 30,
     reservations: [reservation],
-    now: new Date("2026-12-24T04:15:00.000Z"),
+    now: new Date("2026-12-24T03:00:00.000Z"),
   });
-  const beforeReservation = slots.find(
-    (slot) => slot.startTime.toISOString() === "2026-12-24T07:30:00.000Z",
+  const adjacentBefore = slots.find(
+    (slot) => slot.startTime.toISOString() === "2026-12-24T04:00:00.000Z",
   );
-  const withinBufferAfterReservation = slots.find(
-    (slot) => slot.startTime.toISOString() === "2026-12-24T09:00:00.000Z",
+  const occupiedReservation = slots.find(
+    (slot) => slot.startTime.toISOString() === "2026-12-24T05:10:00.000Z",
   );
-  const outsideBufferAfterReservation = slots.find(
-    (slot) => slot.startTime.toISOString() === "2026-12-24T09:15:00.000Z",
+  const adjacentAfter = slots.find(
+    (slot) => slot.startTime.toISOString() === "2026-12-24T06:20:00.000Z",
   );
 
-  assert.equal(slots[0].status, "PAST");
-  assert.equal(slots[0].disabled, true);
-  assert.equal(beforeReservation?.status, "OCCUPIED");
-  assert.equal(withinBufferAfterReservation?.status, "OCCUPIED");
-  assert.equal(outsideBufferAfterReservation?.status, "AVAILABLE");
-  assert.equal(outsideBufferAfterReservation?.disabled, false);
+  assert.equal(adjacentBefore?.status, "AVAILABLE");
+  assert.equal(occupiedReservation?.status, "OCCUPIED");
+  assert.equal(adjacentAfter?.status, "AVAILABLE");
 });
 
-test("supports different machine durations and configurable buffer intervals", () => {
-  const reservation = {
-    startTime: new Date("2026-12-24T05:00:00.000Z"),
-    endTime: new Date("2026-12-24T06:00:00.000Z"),
-  };
-  const shortCycle = calculateMachineAvailability({
+test("does not offer a slot unless the full 70-minute block fits before closing", () => {
+  const slots = calculateMachineAvailability({
     date,
-    durationMinutes: 30,
-    reservations: [reservation],
+    reservations: [],
     now: new Date("2026-12-23T00:00:00.000Z"),
-    bufferMinutes: 0,
-    slotIntervalMinutes: 30,
-  });
-  const longCycle = calculateMachineAvailability({
-    date,
-    durationMinutes: 120,
-    reservations: [reservation],
-    now: new Date("2026-12-23T00:00:00.000Z"),
-    bufferMinutes: 30,
-    slotIntervalMinutes: 60,
   });
 
-  assert.equal(shortCycle[4].status, "AVAILABLE");
-  assert.equal(shortCycle[4].endTime.toISOString(), "2026-12-24T06:30:00.000Z");
-  assert.equal(longCycle[0].status, "OCCUPIED");
-  assert.equal(longCycle[0].endTime.toISOString(), "2026-12-24T06:00:00.000Z");
-  assert.equal(
-    longCycle.at(-1)?.endTime.toISOString(),
-    "2026-12-24T20:00:00.000Z",
+  assert.ok(
+    slots.every(
+      (slot) =>
+        slot.startTime.getTime() + 70 * 60_000 <=
+        getAvailabilityTimeBounds(date).end.getTime(),
+    ),
   );
 });
 
@@ -179,10 +186,19 @@ test("calculates local opening hours and Monday-to-Monday quota bounds", () => {
   assert.equal(week.end.toISOString(), "2026-12-27T21:00:00.000Z");
 });
 
+test("calculates local month bounds across calendar years", () => {
+  const decemberBounds = getAvailabilityMonthBounds("2026-12-24");
+  const januaryBounds = getAvailabilityMonthBounds("2027-01-09");
+
+  assert.equal(decemberBounds.start.toISOString(), "2026-11-30T21:00:00.000Z");
+  assert.equal(decemberBounds.end.toISOString(), "2026-12-31T21:00:00.000Z");
+  assert.equal(januaryBounds.start.toISOString(), "2026-12-31T21:00:00.000Z");
+  assert.equal(januaryBounds.end.toISOString(), "2027-01-31T21:00:00.000Z");
+});
+
 test("generates slots for the requested date rather than reusing another day", () => {
   const nextDaySlots = calculateMachineAvailability({
     date: "2026-12-25",
-    durationMinutes: 45,
     reservations: [],
     now: new Date("2026-12-23T00:00:00.000Z"),
   });
@@ -193,24 +209,15 @@ test("generates slots for the requested date rather than reusing another day", (
   );
   assert.equal(
     nextDaySlots[0].endTime.toISOString(),
-    "2026-12-25T04:45:00.000Z",
+    "2026-12-25T05:00:00.000Z",
   );
 });
 
-test("rejects malformed dates and invalid slot configuration", () => {
+test("rejects malformed dates", () => {
   assert.throws(() =>
     calculateMachineAvailability({
       date: "2026-02-30",
-      durationMinutes: 30,
       reservations: [],
-    }),
-  );
-  assert.throws(() =>
-    calculateMachineAvailability({
-      date,
-      durationMinutes: 30,
-      reservations: [],
-      bufferMinutes: -1,
     }),
   );
 });

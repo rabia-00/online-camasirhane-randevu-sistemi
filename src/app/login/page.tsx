@@ -25,7 +25,8 @@ export default async function LoginPage({
         </p>
         {registered === "1" && (
           <p className="mt-5 rounded-lg border border-green-700 bg-green-50 p-3 text-sm text-green-900 dark:border-green-400 dark:bg-green-950 dark:text-green-100">
-            Kaydınız tamamlandı. Şimdi giriş yapabilirsiniz.
+            Kaydınız tamamlandı. Hesabınız yurt yönetimi onayına alındı; onay
+            beklerken giriş yapabilirsiniz.
           </p>
         )}
         <LoginForm callbackUrl={callbackUrl} />

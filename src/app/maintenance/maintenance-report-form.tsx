@@ -53,13 +53,12 @@ export function MaintenanceReportForm({
   return (
     <main className="mx-auto min-h-screen max-w-3xl space-y-8 px-4 py-8 sm:px-6 sm:py-12">
       <header>
-        <p className="text-sm font-semibold text-primary">Sakin paneli</p>
         <h1 className="mt-2 text-3xl font-bold text-foreground">
           Arıza bildirimi
         </h1>
         <p className="mt-2 text-muted-foreground">
           Makine arızasını bildirin. Kritik arıza seçilirse makine hemen
-          kullanıma kapatılır ve yaklaşan randevular için alternatif aranır.
+          kullanıma kapatılır ve üzerindeki onaylı randevular iptal edilir.
         </p>
       </header>
 
@@ -153,12 +152,10 @@ export function MaintenanceReportForm({
                   role="status"
                 >
                   <p>{state.success}</p>
-                  {((state.relocatedReservations ?? 0) > 0 ||
-                    (state.cancelledReservations ?? 0) > 0) && (
+                  {(state.cancelledReservations ?? 0) > 0 && (
                     <p>
-                      {state.relocatedReservations ?? 0} randevu alternatif
-                      makineye aktarıldı; {state.cancelledReservations ?? 0}{" "}
-                      randevu için iptal bildirimi gönderildi.
+                      {state.cancelledReservations} randevu iptal edildi ve
+                      kullanıcılara bildirim gönderildi.
                     </p>
                   )}
                 </div>

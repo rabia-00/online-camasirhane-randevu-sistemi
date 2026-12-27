@@ -10,6 +10,20 @@ datasource db {
 enum Role {
   RESIDENT
   ADMIN
+  GUEST
+  UNAUTHORIZED
+}
+
+enum UserStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum RoomChangeStatus {
+  PENDING
+  APPROVED
+  REJECTED
 }
 
 enum MachineType {
@@ -21,13 +35,30 @@ enum MachineStatus {
   ACTIVE
   MAINTENANCE
   OUT_OF_ORDER
+  OUT_OF_SERVICE
 }
 
 enum ReservationStatus {
   CONFIRMED
+  REASSIGNED_FAULT
+  SWAPPED
   CANCELLED
+  CANCELLED_FAULT
   COMPLETED
   NO_SHOW
+}
+
+enum FaultReportStatus {
+  PENDING
+  RESOLVED
+  CANCELLED
+}
+
+enum SwapRequestStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  EXPIRED
 }
 
 enum MaintenanceStatus {
@@ -57,22 +88,72 @@ enum NotificationType {
 }
 
 model User {
-  id                 String              @id @default(cuid())
-  fullName           String
-  email              String              @unique
-  passwordHash       String
-  blockNumber        String
-  apartmentNumber    String
-  role               Role                @default(RESIDENT)
-  weeklyQuota        Int                 @default(2)
-  penaltyUntil       DateTime?
-  reservations       Reservation[]
-  maintenanceReports MaintenanceReport[]
-  notifications      Notification[]
-  createdAt          DateTime            @default(now())
-  updatedAt          DateTime            @updatedAt
+  id                  String               @id @default(cuid())
+  fullName            String
+  email               String               @unique
+  passwordHash        String
+  blockNumber         String
+  apartmentNumber     String
+  role                Role                 @default(RESIDENT)
+  status              UserStatus           @default(PENDING)
+  isActive            Boolean              @default(true)
+  sessionVersion      Int                  @default(0)
+  weeklyQuota         Int                  @default(2)
+  penaltyUntil        DateTime?
+  reservations        Reservation[]
+  maintenanceReports  MaintenanceReport[]
+  machineFaultReports MachineFaultReport[]
+  swapRequests        SwapRequest[]        @relation("SwapRequester")
+  auditLogs           AuditLog[]
+  notifications       Notification[]
+  passwordResetTokens PasswordResetToken[]
+  pushSubscriptions   PushSubscription[]
+  roomChangeRequests  RoomChangeRequest[]
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
 
   @@index([email])
+  @@index([blockNumber, apartmentNumber, status])
+}
+
+model RoomChangeRequest {
+  id        String           @id @default(cuid())
+  userId    String
+  oldBlock  String
+  oldRoom   String
+  newBlock  String
+  newRoom   String
+  status    RoomChangeStatus @default(PENDING)
+  createdAt DateTime         @default(now())
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@index([userId, status])
+}
+
+model PasswordResetToken {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model LoginAttempt {
@@ -91,10 +172,11 @@ model Machine {
   name               String
   type               MachineType
   capacityKg         Int
-  durationMinutes    Int
+  durationMinutes    Int                 @default(60)
   status             MachineStatus       @default(ACTIVE)
   reservations       Reservation[]
   maintenanceReports MaintenanceReport[]
+  faultReports       MachineFaultReport[]
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @updatedAt
 
@@ -109,17 +191,82 @@ model Reservation {
   endTime           DateTime
   status            ReservationStatus @default(CONFIRMED)
   checkInCode       String            @unique @db.VarChar(6)
+  verificationCode  String            @unique
+  swapCount         Int               @default(0)
   checkedInAt       DateTime?
   maintenanceNotice String?
   user              User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   machine           Machine           @relation(fields: [machineId], references: [id], onDelete: Cascade)
   notifications     Notification[]
+  faultReport       MachineFaultReport?
+  outgoingSwaps     SwapRequest[]     @relation("SwapReservation")
+  incomingSwaps     SwapRequest[]     @relation("SwapTargetReservation")
   createdAt         DateTime          @default(now())
   updatedAt         DateTime          @updatedAt
 
   @@index([machineId, startTime, endTime])
   @@index([status, startTime])
   @@index([userId, status])
+}
+
+model MachineFaultReport {
+  id            String            @id @default(cuid())
+  reservationId String            @unique
+  machineId     String
+  reportedById  String
+  reason        String
+  note          String?
+  status        FaultReportStatus @default(PENDING)
+  machine       Machine           @relation(fields: [machineId], references: [id], onDelete: Restrict)
+  reportedBy    User              @relation(fields: [reportedById], references: [id], onDelete: Cascade)
+  reservation   Reservation       @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+  createdAt     DateTime          @default(now())
+  resolvedAt    DateTime?
+
+  @@index([machineId, status])
+  @@index([reportedById, createdAt])
+}
+
+model SwapRequest {
+  id                  String            @id @default(cuid())
+  reservationId       String
+  targetReservationId String
+  requestedById       String
+  status              SwapRequestStatus @default(PENDING)
+  expiresAt           DateTime
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+  reservation         Reservation      @relation("SwapReservation", fields: [reservationId], references: [id], onDelete: Cascade)
+  targetReservation   Reservation      @relation("SwapTargetReservation", fields: [targetReservationId], references: [id], onDelete: Cascade)
+  requestedBy         User             @relation("SwapRequester", fields: [requestedById], references: [id], onDelete: Cascade)
+
+  @@index([targetReservationId, status, expiresAt])
+  @@index([requestedById, status])
+}
+
+model SwapLog {
+  id                  String   @id @default(cuid())
+  reservationId       String
+  targetReservationId String
+  acceptedById        String
+  createdAt           DateTime @default(now())
+
+  @@index([reservationId, createdAt])
+  @@index([targetReservationId, createdAt])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  email     String?
+  action    String
+  result    String
+  ipAddress String?
+  createdAt DateTime @default(now())
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([action, createdAt])
 }
 
 model Notification {

@@ -1,6 +1,7 @@
 import { NotificationType } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
+import { sendWebPushToUser } from "@/lib/web-push";
 
 export const NOTIFICATION_PAGE_SIZE = 20;
 
@@ -121,11 +122,11 @@ type ReservationNotificationRow = {
 };
 
 export async function processReservationNotifications(now = new Date()) {
-  return prisma.$transaction(async (transaction) => {
+  const result = await prisma.$transaction(async (transaction) => {
     const reminderCandidates: ReservationNotificationRow[] =
       await transaction.reservation.findMany({
         where: {
-          status: "CONFIRMED",
+          status: { in: ["CONFIRMED", "REASSIGNED_FAULT", "SWAPPED"] },
           checkedInAt: null,
           notifications: {
             none: { type: NotificationType.RESERVATION_REMINDER },
@@ -144,7 +145,7 @@ export async function processReservationNotifications(now = new Date()) {
         },
       });
 
-    const reminders = await transaction.notification.createMany({
+    const reminders = await transaction.notification.createManyAndReturn({
       data: reminderCandidates.map((reservation) => ({
         userId: reservation.userId,
         reservationId: reservation.id,
@@ -154,12 +155,13 @@ export async function processReservationNotifications(now = new Date()) {
         message: `${reservation.machine.name} (${reservation.machine.code}) randevunuz 15 dakika içinde başlayacak.`,
       })),
       skipDuplicates: true,
+      select: { userId: true, title: true, message: true },
     });
 
     const completionCandidates: ReservationNotificationRow[] =
       await transaction.reservation.findMany({
         where: {
-          status: "CONFIRMED",
+          status: { in: ["CONFIRMED", "REASSIGNED_FAULT", "SWAPPED"] },
           checkedInAt: { not: null },
           endTime: { lte: now },
         },
@@ -177,7 +179,7 @@ export async function processReservationNotifications(now = new Date()) {
       await transaction.reservation.updateMany({
         where: {
           id: { in: completionIds },
-          status: "CONFIRMED",
+          status: { in: ["CONFIRMED", "REASSIGNED_FAULT", "SWAPPED"] },
           checkedInAt: { not: null },
         },
         data: { status: "COMPLETED" },
@@ -197,8 +199,28 @@ export async function processReservationNotifications(now = new Date()) {
     });
 
     return {
-      remindersCreated: reminders.count,
+      reminders,
+      remindersCreated: reminders.length,
       completionsCreated: completions.count,
     };
   });
+
+  await Promise.all(
+    result.reminders.map(async (reminder) => {
+      try {
+        await sendWebPushToUser(reminder.userId, {
+          title: reminder.title,
+          body: reminder.message,
+          url: "/my-reservations",
+        });
+      } catch (error) {
+        console.error("Could not send reservation reminder push.", error);
+      }
+    }),
+  );
+
+  return {
+    remindersCreated: result.remindersCreated,
+    completionsCreated: result.completionsCreated,
+  };
 }

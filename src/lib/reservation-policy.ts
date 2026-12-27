@@ -1,4 +1,5 @@
 const CANCELLATION_NOTICE_MILLISECONDS = 30 * 60_000;
+export const MONTHLY_RESERVATION_QUOTA = 4;
 export const CHECK_IN_GRACE_PERIOD_MILLISECONDS = 15 * 60_000;
 export const NO_SHOW_LOOKBACK_MILLISECONDS = 30 * 24 * 60 * 60_000;
 export const NO_SHOW_PENALTY_MILLISECONDS = 7 * 24 * 60 * 60_000;
@@ -27,6 +28,10 @@ export function hasReachedWeeklyQuota(
   weeklyQuota: number,
 ) {
   return reservationCount >= weeklyQuota;
+}
+
+export function hasReachedMonthlyReservationQuota(reservationCount: number) {
+  return reservationCount >= MONTHLY_RESERVATION_QUOTA;
 }
 
 export function hasReachedNoShowPenaltyThreshold(

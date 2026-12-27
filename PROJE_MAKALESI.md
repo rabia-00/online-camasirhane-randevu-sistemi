@@ -16,9 +16,9 @@ Uygulama, Next.js `15.5.31` App Router, TypeScript `5.7.3`, PostgreSQL ve Prisma
 
 ### Rezervasyon ve uygunluk
 
-- Müsaitlik motoru Europe/Istanbul saat diliminde 07:00–23:00 çalışma saatlerini, 15 dakikalık slot aralığını ve makineler arasındaki 15 dakikalık tamponu dikkate alır.
-- Rezervasyon işlemi kullanıcı ve makine satırlarını transaction içinde kilitleyerek eşzamanlı isteklerde kota ve makine çakışmalarını denetler.
-- Kullanıcı başına haftalık makine türü kotası, etkin ceza ve aynı anda birden çok yıkama rezervasyonu kuralları sunucuda uygulanır.
+- Müsaitlik motoru Europe/Istanbul saat diliminde 07:00–23:00 çalışma saatlerini uygular; tüm makineler 60 dakika yıkama ve 10 dakika boşaltma payıyla, 70 dakikalık ardışık slotlarda çalışır.
+- Randevu tarihi bugün ile sonraki iki takvim günüyle sınırlıdır. Rezervasyon işlemi kullanıcı ve makine satırlarını transaction içinde kilitleyerek eşzamanlı isteklerde kota ve makine çakışmalarını denetler.
+- Yıkama ve kurutma için kullanıcı başına ayrı ayrı aylık dört randevu hakkı vardır; her türde en fazla bir aktif/gelecek randevu bulunabilir.
 - Başarılı rezervasyonda altı haneli check-in kodu üretilir ve onay bildirimi kaydedilir.
 
 ### Kimlik doğrulama ve erişim
@@ -49,7 +49,7 @@ Uygulama, Next.js `15.5.31` App Router, TypeScript `5.7.3`, PostgreSQL ve Prisma
 
 - **Zaman tasarrufu:** Sakin, uygunluk bilgisine uzaktan erişir ve rezervasyonunu çevrimiçi tamamlar.
 - **Daha verimli kullanım:** No-show takibi, tampon süreleri ve rezervasyon yönetimi boşta kalan veya çakışan kullanımın azaltılmasına yardımcı olur.
-- **Adil erişim:** Haftalık kotalar, çakışma kontrolleri ve geçici no-show kısıtları kullanım kurallarını tutarlı uygular.
+- **Adil erişim:** Aylık tür bazlı kotalar, çakışma kontrolleri ve geçici no-show kısıtları kullanım kurallarını tutarlı uygular.
 - **Daha hızlı bakım:** Arıza bildirimleri ve kritik arızada otomatik rezervasyon aktarımı/iptali, sakinlere zamanında bilgi verir.
 - **Operasyonel görünürlük:** Yönetici analitiği ve CSV raporları makine kullanımı ile bakım ihtiyacını takip etmeyi kolaylaştırır.
 

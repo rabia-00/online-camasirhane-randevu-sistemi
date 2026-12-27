@@ -5,10 +5,16 @@ import {
   canCancelReservation,
   canCheckInReservation,
   hasReachedNoShowPenaltyThreshold,
+  hasReachedMonthlyReservationQuota,
   isNoShowDue,
 } from "@/lib/reservation-policy";
 
 const startTime = new Date("2026-12-25T10:00:00.000Z");
+
+test("allows four monthly reservations per machine type and blocks the next one", () => {
+  assert.equal(hasReachedMonthlyReservationQuota(3), false);
+  assert.equal(hasReachedMonthlyReservationQuota(4), true);
+});
 
 test("allows cancellation exactly 30 minutes before a reservation", () => {
   assert.equal(

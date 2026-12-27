@@ -2,7 +2,7 @@ import { z } from "zod";
 
 const passwordSchema = z
   .string()
-  .min(10, "Parola en az 10 karakter olmalıdır.")
+  .min(4, "Parola en az 4 karakter olmalıdır.")
   .refine(
     (password) => new TextEncoder().encode(password).length <= 72,
     "Parola en fazla 72 bayt olabilir.",
@@ -36,8 +36,8 @@ export const loginSchema = z.object({
       (password) => new TextEncoder().encode(password).length <= 72,
       "Parola geçersiz.",
     ),
-  blockNumber: blockNumberSchema,
-  apartmentNumber: apartmentNumberSchema,
+  blockNumber: z.string().trim().max(20).optional(),
+  apartmentNumber: z.string().trim().max(20).optional(),
 });
 
 export const registrationSchema = z.object({
@@ -51,3 +51,21 @@ export const registrationSchema = z.object({
   blockNumber: blockNumberSchema,
   apartmentNumber: apartmentNumberSchema,
 });
+
+export const passwordResetRequestSchema = z.object({
+  email: emailSchema,
+});
+
+export const passwordResetSchema = z
+  .object({
+    token: z
+      .string()
+      .min(1, "Sıfırlama bağlantısı geçersiz.")
+      .max(128, "Sıfırlama bağlantısı geçersiz."),
+    password: passwordSchema,
+    confirmPassword: z.string(),
+  })
+  .refine((data) => data.password === data.confirmPassword, {
+    message: "Parolalar eşleşmiyor.",
+    path: ["confirmPassword"],
+  });

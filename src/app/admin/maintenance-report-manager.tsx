@@ -14,7 +14,7 @@ type AdminReport = {
   severity: "NON_CRITICAL" | "CRITICAL";
   description: string;
   status: "OPEN" | "IN_PROGRESS" | "RESOLVED";
-  createdAt: Date;
+  createdAt: Date | string;
   machine: { name: string; code: string; status: string };
   reportedBy: {
     fullName: string;
@@ -30,6 +30,22 @@ const statusLabels = {
 } as const;
 
 const initialState: MaintenanceActionState = {};
+
+function formatReportCreatedAt(value: Date | string): string {
+  const date = value instanceof Date ? value : new Date(value);
+  if (!Number.isFinite(date.getTime())) {
+    return "Tarih bilgisi yok";
+  }
+
+  try {
+    return new Intl.DateTimeFormat("tr-TR", {
+      dateStyle: "medium",
+      timeStyle: "short",
+    }).format(date);
+  } catch {
+    return "Tarih bilgisi yok";
+  }
+}
 
 function MaintenanceReportCard({ report }: { report: AdminReport }) {
   const [state, action, pending] = useActionState(
@@ -69,10 +85,7 @@ function MaintenanceReportCard({ report }: { report: AdminReport }) {
           Makine durumu:{" "}
           {report.machine.status === "ACTIVE" ? "Kullanımda" : "Kullanım dışı"}
           {" · "}
-          {new Intl.DateTimeFormat("tr-TR", {
-            dateStyle: "medium",
-            timeStyle: "short",
-          }).format(report.createdAt)}
+          {formatReportCreatedAt(report.createdAt)}
         </p>
         {state.error && (
           <p className="text-sm font-medium text-destructive" role="alert">

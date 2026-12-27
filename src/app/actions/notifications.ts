@@ -3,12 +3,19 @@
 import { z } from "zod";
 
 import { auth } from "@/auth";
+import { prisma } from "@/lib/prisma";
 import {
   getNotificationPage,
   getNotificationSnapshot,
   markAllNotificationsAsRead,
   markNotificationAsRead,
+  processReservationNotifications,
 } from "@/lib/notifications";
+import {
+  pushEndpointSchema,
+  pushSubscriptionSchema,
+} from "@/lib/push-subscription-schema";
+import { getWebPushConfiguration } from "@/lib/web-push";
 
 const notificationIdSchema = z.string().min(1).max(64);
 const notificationCursorSchema = z.object({
@@ -26,7 +33,58 @@ async function requireUserId() {
 
 export async function refreshNotificationsAction() {
   const userId = await requireUserId();
+  await processReservationNotifications();
   return getNotificationSnapshot(userId);
+}
+
+export async function savePushSubscriptionAction(input: unknown) {
+  const userId = await requireUserId();
+  const parsed = pushSubscriptionSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      success: false,
+      error: "Push abonelik bilgisi geçersiz.",
+    } as const;
+  }
+
+  const configuration = getWebPushConfiguration();
+  if (!configuration) {
+    return {
+      success: false,
+      error: "Push bildirimleri sunucuda yapılandırılmamış.",
+    } as const;
+  }
+
+  const { endpoint, keys } = parsed.data;
+  await prisma.pushSubscription.upsert({
+    where: { endpoint },
+    create: {
+      userId,
+      endpoint,
+      p256dh: keys.p256dh,
+      auth: keys.auth,
+    },
+    update: {
+      userId,
+      p256dh: keys.p256dh,
+      auth: keys.auth,
+    },
+  });
+
+  return { success: true } as const;
+}
+
+export async function removePushSubscriptionAction(input: unknown) {
+  const userId = await requireUserId();
+  const parsed = pushEndpointSchema.safeParse(input);
+  if (!parsed.success) {
+    return { success: false, error: "Push abonelik adresi geçersiz." } as const;
+  }
+
+  await prisma.pushSubscription.deleteMany({
+    where: { userId, endpoint: parsed.data },
+  });
+  return { success: true } as const;
 }
 
 export async function loadMoreNotificationsAction(input: unknown) {

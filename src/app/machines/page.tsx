@@ -3,7 +3,9 @@ import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { MachineStatusBadge } from "@/components/machine-status-badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { MACHINE_CYCLE } from "@/lib/machine-cycle";
 import { prisma } from "@/lib/prisma";
+import { MachineUsageGuide } from "@/components/machine-usage-guide";
 
 const machineTypeLabels = {
   WASHER: "Yıkama makinesi",
@@ -24,7 +26,6 @@ export default async function MachinesPage() {
       name: true,
       type: true,
       capacityKg: true,
-      durationMinutes: true,
       status: true,
     },
   });
@@ -32,12 +33,11 @@ export default async function MachinesPage() {
   return (
     <main className="mx-auto min-h-screen max-w-5xl px-4 py-8 sm:px-6 sm:py-12">
       <header className="mb-6">
-        <p className="text-sm font-semibold text-primary">Sakin paneli</p>
         <h1 className="mt-2 text-3xl font-bold text-foreground">
           Makine envanteri
         </h1>
         <p className="mt-2 text-muted-foreground">
-          Makinelerin kapasitesini, program süresini ve güncel durumunu
+          Makinelerin kapasitesini, standart program süresini ve güncel durumunu
           görüntüleyin.
         </p>
       </header>
@@ -75,9 +75,10 @@ export default async function MachinesPage() {
                     </p>
                   </div>
                   <div className="rounded-lg border bg-muted/50 p-3">
-                    <p className="text-muted-foreground">Program süresi</p>
+                    <p className="text-muted-foreground">Standart program</p>
                     <p className="mt-1 font-semibold">
-                      {machine.durationMinutes} dakika
+                      {MACHINE_CYCLE.washMinutes} dk yıkama +{" "}
+                      {MACHINE_CYCLE.unloadMinutes} dk boşaltma
                     </p>
                   </div>
                 </CardContent>
@@ -86,6 +87,9 @@ export default async function MachinesPage() {
           ))}
         </ul>
       )}
+      <div className="mt-8">
+        <MachineUsageGuide alwaysVisible />
+      </div>
     </main>
   );
 }

@@ -1,14 +1,16 @@
-import { MachineType, Prisma } from "@prisma/client";
+import { MachineType, Prisma, type MachineStatus } from "@prisma/client";
 
+import { MACHINE_BLOCK_MINUTES, MACHINE_CYCLE } from "@/lib/machine-cycle";
 import { prisma } from "@/lib/prisma";
 
 export const LAUNDRY_SCHEDULE = {
   opensAtMinutes: 7 * 60,
   closesAtMinutes: 23 * 60,
-  slotIntervalMinutes: 15,
-  bufferMinutes: 15,
+  slotIntervalMinutes: MACHINE_BLOCK_MINUTES,
   timeZone: "Europe/Istanbul",
 } as const;
+
+export const MAX_RESERVATION_DAYS_AHEAD = 2;
 
 export type SlotStatus = "AVAILABLE" | "OCCUPIED" | "PAST";
 
@@ -46,11 +48,8 @@ type ReservationInterval = {
 
 type MachineAvailabilityInput = {
   date: string;
-  durationMinutes: number;
   reservations: ReservationInterval[];
   now?: Date;
-  bufferMinutes?: number;
-  slotIntervalMinutes?: number;
 };
 
 type AvailabilityRow = {
@@ -58,8 +57,8 @@ type AvailabilityRow = {
   code: string;
   name: string;
   type: MachineType;
+  status: MachineStatus;
   capacityKg: number;
-  durationMinutes: number;
   reservationStart: Date | null;
   reservationEnd: Date | null;
 };
@@ -85,6 +84,41 @@ function parseDate(date: string) {
   }
 
   return { year, month, day };
+}
+
+export function getReservationDateBounds(
+  now = new Date(),
+  timeZone = LAUNDRY_SCHEDULE.timeZone,
+) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const values = Object.fromEntries(
+    parts.map((part) => [part.type, part.value]),
+  );
+  const minDate = `${values.year}-${values.month}-${values.day}`;
+  const { year, month, day } = parseDate(minDate);
+  const maxDate = new Date(
+    Date.UTC(year, month - 1, day + MAX_RESERVATION_DAYS_AHEAD),
+  )
+    .toISOString()
+    .slice(0, 10);
+
+  return { minDate, maxDate };
+}
+
+export function isReservationDateAllowed(date: string, now = new Date()) {
+  try {
+    parseDate(date);
+  } catch {
+    return false;
+  }
+
+  const { minDate, maxDate } = getReservationDateBounds(now);
+  return date >= minDate && date <= maxDate;
 }
 
 function localTimeToUtc(
@@ -173,24 +207,27 @@ export function getAvailabilityWeekBounds(
   };
 }
 
+export function getAvailabilityMonthBounds(
+  date: string,
+  timeZone = LAUNDRY_SCHEDULE.timeZone,
+) {
+  const { year, month } = parseDate(date);
+  const nextMonthYear = month === 12 ? year + 1 : year;
+  const nextMonth = month === 12 ? 1 : month + 1;
+  const monthStart = `${year}-${String(month).padStart(2, "0")}-01`;
+  const nextMonthStart = `${nextMonthYear}-${String(nextMonth).padStart(2, "0")}-01`;
+
+  return {
+    start: localTimeToUtc(monthStart, 0, timeZone),
+    end: localTimeToUtc(nextMonthStart, 0, timeZone),
+  };
+}
+
 export function calculateMachineAvailability({
   date,
-  durationMinutes,
   reservations,
   now = new Date(),
-  bufferMinutes = LAUNDRY_SCHEDULE.bufferMinutes,
-  slotIntervalMinutes = LAUNDRY_SCHEDULE.slotIntervalMinutes,
 }: MachineAvailabilityInput): AvailabilitySlot[] {
-  if (!Number.isInteger(durationMinutes) || durationMinutes <= 0) {
-    throw new Error("Program süresi pozitif bir tam sayı olmalıdır.");
-  }
-  if (!Number.isInteger(bufferMinutes) || bufferMinutes < 0) {
-    throw new Error("Tampon süresi negatif olmayan bir tam sayı olmalıdır.");
-  }
-  if (!Number.isInteger(slotIntervalMinutes) || slotIntervalMinutes <= 0) {
-    throw new Error("Slot aralığı pozitif bir tam sayı olmalıdır.");
-  }
-
   const openingTime = localTimeToUtc(
     date,
     LAUNDRY_SCHEDULE.opensAtMinutes,
@@ -202,19 +239,22 @@ export function calculateMachineAvailability({
     LAUNDRY_SCHEDULE.timeZone,
   );
   const slots: AvailabilitySlot[] = [];
+  const washMilliseconds = MACHINE_CYCLE.washMinutes * 60_000;
+  const unloadMilliseconds = MACHINE_CYCLE.unloadMinutes * 60_000;
+  const blockMilliseconds = MACHINE_BLOCK_MINUTES * 60_000;
 
   for (
     let startTime = openingTime;
-    startTime.getTime() + durationMinutes * 60_000 <= closingTime.getTime();
-    startTime = new Date(startTime.getTime() + slotIntervalMinutes * 60_000)
+    startTime.getTime() + blockMilliseconds <= closingTime.getTime();
+    startTime = new Date(startTime.getTime() + blockMilliseconds)
   ) {
-    const endTime = new Date(startTime.getTime() + durationMinutes * 60_000);
+    const endTime = new Date(startTime.getTime() + washMilliseconds);
+    const blockEndTime = new Date(startTime.getTime() + blockMilliseconds);
     const isPast = startTime.getTime() <= now.getTime();
     const isOccupied = reservations.some(
       (reservation) =>
-        reservation.startTime.getTime() <
-          endTime.getTime() + bufferMinutes * 60_000 &&
-        reservation.endTime.getTime() + bufferMinutes * 60_000 >
+        reservation.startTime.getTime() < blockEndTime.getTime() &&
+        reservation.endTime.getTime() + unloadMilliseconds >
           startTime.getTime(),
     );
     const status: SlotStatus = isPast
@@ -246,8 +286,8 @@ export async function getDailyAvailability(
       m."code",
       m."name",
       m."type",
+      m."status",
       m."capacityKg",
-      m."durationMinutes",
       r."startTime" AS "reservationStart",
       r."endTime" AS "reservationEnd"
     FROM "Machine" AS m
@@ -260,7 +300,6 @@ export async function getDailyAvailability(
       AND r."startTime" < ${end}
       AND r."endTime" > ${start}
     WHERE m."type" = ${machineType}::"MachineType"
-      AND m."status" = 'ACTIVE'::"MachineStatus"
     ORDER BY m."code" ASC, r."startTime" ASC
   `);
 
@@ -271,8 +310,8 @@ export async function getDailyAvailability(
       code: string;
       name: string;
       type: MachineType;
+      status: MachineStatus;
       capacityKg: number;
-      durationMinutes: number;
       reservations: ReservationInterval[];
     }
   >();
@@ -285,8 +324,8 @@ export async function getDailyAvailability(
         code: row.code,
         name: row.name,
         type: row.type,
+        status: row.status,
         capacityKg: row.capacityKg,
-        durationMinutes: row.durationMinutes,
         reservations: [],
       };
       machines.set(row.machineId, machine);
@@ -305,12 +344,14 @@ export async function getDailyAvailability(
     machineType,
     machines: Array.from(machines.values()).map((machine) => ({
       ...machine,
-      slots: calculateMachineAvailability({
-        date,
-        durationMinutes: machine.durationMinutes,
-        reservations: machine.reservations,
-        now,
-      }),
+      slots:
+        machine.status === "ACTIVE"
+          ? calculateMachineAvailability({
+              date,
+              reservations: machine.reservations,
+              now,
+            })
+          : [],
     })),
   };
 }

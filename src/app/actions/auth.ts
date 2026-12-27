@@ -10,6 +10,11 @@ import { signIn, signOut } from "@/auth";
 import { loginSchema, registrationSchema } from "@/lib/auth-schemas";
 import { prisma } from "@/lib/prisma";
 import { consumeRateLimit, getClientIp } from "@/lib/rate-limit";
+import {
+  countApprovedRoomUsers,
+  lockRoomCapacity,
+  MAX_USERS_PER_ROOM,
+} from "@/lib/room-capacity";
 
 type ActionState = {
   error?: string;
@@ -51,6 +56,9 @@ export async function loginAction(
     });
   } catch (error) {
     if (error instanceof AuthError) {
+      if (error.type !== "CredentialsSignin") {
+        throw error;
+      }
       return {
         error: "Giriş başarısız. Bilgilerinizi kontrol edip tekrar deneyin.",
       };
@@ -98,13 +106,37 @@ export async function registerAction(
   const passwordHash = await bcrypt.hash(password, 12);
 
   try {
-    await prisma.user.create({
-      data: {
-        ...userData,
-        passwordHash,
-        role: "RESIDENT",
-      },
+    const hasCapacity = await prisma.$transaction(async (transaction) => {
+      await lockRoomCapacity(
+        transaction,
+        userData.blockNumber,
+        userData.apartmentNumber,
+      );
+      const approvedUsers = await countApprovedRoomUsers(
+        transaction,
+        userData.blockNumber,
+        userData.apartmentNumber,
+      );
+      if (approvedUsers >= MAX_USERS_PER_ROOM) {
+        return false;
+      }
+
+      await transaction.user.create({
+        data: {
+          ...userData,
+          passwordHash,
+          role: "RESIDENT",
+          status: "PENDING",
+        },
+      });
+      return true;
     });
+
+    if (!hasCapacity) {
+      return {
+        error: `Bu odada onaylı kullanıcı kontenjanı dolu (en fazla ${MAX_USERS_PER_ROOM} kişi).`,
+      };
+    }
   } catch (error) {
     if (
       error instanceof Prisma.PrismaClientKnownRequestError &&

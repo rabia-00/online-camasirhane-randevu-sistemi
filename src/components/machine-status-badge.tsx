@@ -21,6 +21,12 @@ const machineStatuses = {
     className:
       "border-red-700 bg-red-50 text-red-900 dark:border-red-400 dark:bg-red-950 dark:text-red-100",
   },
+  OUT_OF_SERVICE: {
+    label: "Arıza bildirildi",
+    Icon: CircleX,
+    className:
+      "border-red-700 bg-red-50 text-red-900 dark:border-red-400 dark:bg-red-950 dark:text-red-100",
+  },
 } satisfies Record<
   string,
   { label: string; Icon: LucideIcon; className: string }

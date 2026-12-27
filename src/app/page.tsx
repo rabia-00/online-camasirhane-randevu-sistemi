@@ -16,7 +16,7 @@ export default function Home() {
           Çamaşırhane Randevu Sistemi
         </p>
         <h1 className="mt-4 text-3xl font-bold text-foreground sm:text-4xl">
-          Çamaşırhaneyi planla, sıranı kaybetme
+          Sıra sende, zamanın cebinde
         </h1>
         <p className="mt-4 text-muted-foreground">
           Makinelerin uygun saatlerini gör, randevunu al ve yıkama süresini
@@ -27,7 +27,7 @@ export default function Home() {
             <Link href="/login">Giriş yap</Link>
           </Button>
           <Button asChild size="lg" variant="outline">
-            <Link href="/register">Sakin kaydı oluştur</Link>
+            <Link href="/register">Kayıt oluştur</Link>
           </Button>
         </div>
       </Card>

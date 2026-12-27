@@ -12,12 +12,11 @@ import { getReservationResultMessage } from "./reservation-messages";
 describe("Faz 14 randevu kuralları", () => {
   it("calculates schedule slots and marks conflicts including the buffer", () => {
     const reservation = {
-      startTime: new Date("2026-12-24T08:00:00.000Z"),
-      endTime: new Date("2026-12-24T09:00:00.000Z"),
+      startTime: new Date("2026-12-24T05:10:00.000Z"),
+      endTime: new Date("2026-12-24T06:10:00.000Z"),
     };
     const slots = calculateMachineAvailability({
       date: "2026-12-24",
-      durationMinutes: 30,
       reservations: [reservation],
       now: new Date("2026-12-24T04:00:00.000Z"),
     });
@@ -25,17 +24,12 @@ describe("Faz 14 randevu kuralları", () => {
     expect(slots[0].startTime.toISOString()).toBe("2026-12-24T04:00:00.000Z");
     expect(
       slots.find(
-        (slot) => slot.startTime.toISOString() === "2026-12-24T07:30:00.000Z",
+        (slot) => slot.startTime.toISOString() === "2026-12-24T05:10:00.000Z",
       )?.status,
     ).toBe("OCCUPIED");
     expect(
       slots.find(
-        (slot) => slot.startTime.toISOString() === "2026-12-24T09:00:00.000Z",
-      )?.status,
-    ).toBe("OCCUPIED");
-    expect(
-      slots.find(
-        (slot) => slot.startTime.toISOString() === "2026-12-24T09:15:00.000Z",
+        (slot) => slot.startTime.toISOString() === "2026-12-24T06:20:00.000Z",
       )?.status,
     ).toBe("AVAILABLE");
   });

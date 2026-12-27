@@ -13,7 +13,9 @@ export default function RegisterPage() {
         >
           ← Ana sayfa
         </Link>
-        <h1 className="mt-6 text-3xl font-bold text-foreground">Sakin kaydı</h1>
+        <h1 className="mt-6 text-3xl font-bold text-foreground">
+          Kayıt oluştur
+        </h1>
         <p className="mt-2 text-muted-foreground">
           Hesap oluşturmak için daire ve iletişim bilgilerinizi girin.
         </p>

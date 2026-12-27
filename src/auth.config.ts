@@ -28,6 +28,7 @@ const authConfig = {
       if (user) {
         token.sub = user.id;
         token.role = user.role;
+        token.sessionVersion = user.sessionVersion;
       }
 
       return token;

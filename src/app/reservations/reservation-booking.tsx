@@ -1,6 +1,6 @@
 "use client";
 
-import { MachineType } from "@prisma/client";
+import { MachineType, type MachineStatus } from "@prisma/client";
 import {
   Check,
   CircleX,
@@ -8,12 +8,16 @@ import {
   WashingMachine,
   Wind,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useFormStatus } from "react-dom";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { createReservationAction } from "@/app/actions/reservations";
+import { MachineStatusBadge } from "@/components/machine-status-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { MACHINE_CYCLE } from "@/lib/machine-cycle";
+import { MachineUsageGuide } from "@/components/machine-usage-guide";
 import {
   Dialog,
   DialogContent,
@@ -30,8 +34,8 @@ type BookingMachine = {
   name: string;
   code: string;
   type: MachineType;
+  status: MachineStatus;
   capacityKg: number;
-  durationMinutes: number;
   slots: AvailabilitySlot[];
 };
 
@@ -40,9 +44,28 @@ type SelectedSlot = {
   slot: AvailabilitySlot;
 };
 
+type MyReservationSlot = {
+  machineId: string;
+  startTime: string;
+};
+
+type ActiveUserReservation = {
+  id: string;
+  machineId: string;
+  startTime: string;
+  date: string;
+  machineType: MachineType;
+};
+
 type ReservationBookingProps = {
   date: string;
+  minDate: string;
+  maxDate: string;
+  activeReservationTypes: MachineType[];
+  activeUserReservations: ActiveUserReservation[];
   machines: BookingMachine[];
+  myReservations: MyReservationSlot[];
+  focusedReservation?: ActiveUserReservation;
   resultMessage?: { error?: string; success?: string };
   dateError?: string;
   recommendation?: SelectedSlot;
@@ -109,7 +132,13 @@ function getSlotStatusIcon(status: SlotStatus) {
 
 export function ReservationBooking({
   date,
+  minDate,
+  maxDate,
+  activeReservationTypes,
+  activeUserReservations,
   machines,
+  myReservations,
+  focusedReservation,
   resultMessage,
   dateError,
   recommendation,
@@ -118,11 +147,44 @@ export function ReservationBooking({
     "ALL",
   );
   const [selected, setSelected] = useState<SelectedSlot>();
+  const [highlightedSlotKey, setHighlightedSlotKey] = useState<string>();
+  const [limitMessageMachineId, setLimitMessageMachineId] = useState<string>();
   const [recommendationPending, setRecommendationPending] = useState(false);
   const recommendationSubmitted = useRef(false);
   const { toast } = useToast();
+  const router = useRouter();
   const formattedDate = dateFormatter.format(new Date(`${date}T12:00:00Z`));
   const slotSubmitLock = useRef(false);
+  const focusedReservationMachineId = focusedReservation?.machineId;
+  const focusedReservationStartTime = focusedReservation?.startTime;
+  const focusedSlotKey =
+    focusedReservationMachineId && focusedReservationStartTime
+      ? `${focusedReservationMachineId}:${focusedReservationStartTime}`
+      : undefined;
+
+  useEffect(() => {
+    if (!focusedReservationMachineId || !focusedSlotKey) return;
+    setFilter("ALL");
+    setLimitMessageMachineId(focusedReservationMachineId);
+    setHighlightedSlotKey(focusedSlotKey);
+  }, [focusedReservationMachineId, focusedSlotKey]);
+
+  useEffect(() => {
+    if (!highlightedSlotKey) return;
+    const timer = window.setTimeout(
+      () => setHighlightedSlotKey(undefined),
+      2500,
+    );
+    const frame = window.requestAnimationFrame(() => {
+      document
+        .getElementById(`reservation-slot-${highlightedSlotKey}`)
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    return () => {
+      window.clearTimeout(timer);
+      window.cancelAnimationFrame(frame);
+    };
+  }, [highlightedSlotKey]);
 
   useEffect(() => {
     if (resultMessage?.success) {
@@ -146,6 +208,36 @@ export function ReservationBooking({
     return filter === "ALL" || machine.type === filter;
   });
 
+  function handleSlotClick(machine: BookingMachine, slot: AvailabilitySlot) {
+    if (activeReservationTypes.includes(machine.type)) {
+      const existingReservation = activeUserReservations.find(
+        (reservation) => reservation.machineType === machine.type,
+      );
+      if (existingReservation) {
+        if (existingReservation.date !== date) {
+          const query = new URLSearchParams({
+            date: existingReservation.date,
+            focus: existingReservation.id,
+          });
+          router.push(`/reservations?${query.toString()}`);
+          return;
+        }
+        setFilter("ALL");
+        setLimitMessageMachineId(existingReservation.machineId);
+        setHighlightedSlotKey(
+          `${existingReservation.machineId}:${existingReservation.startTime}`,
+        );
+      } else {
+        setLimitMessageMachineId(machine.id);
+        setHighlightedSlotKey(`${machine.id}:${slot.startTime.toISOString()}`);
+      }
+      return;
+    }
+
+    setLimitMessageMachineId(undefined);
+    setSelected({ machine, slot });
+  }
+
   function lockReservationSubmit(
     event: FormEvent<HTMLFormElement>,
     submitted: { current: boolean },
@@ -163,13 +255,13 @@ export function ReservationBooking({
     <>
       <main className="mx-auto min-h-screen max-w-6xl px-4 py-8 sm:px-6 sm:py-12">
         <header className="mb-6">
-          <p className="text-sm font-semibold text-primary">Sakin paneli</p>
           <h1 className="mt-2 text-3xl font-bold text-foreground">
             Randevu oluştur
           </h1>
           <p className="mt-2 text-muted-foreground">
-            Çalışma saatleri 07:00–23:00 arasındadır. Randevular arasında 15
-            dakika hazırlık süresi bırakılır.
+            Çalışma saatleri 07:00–23:00 arasındadır. Her randevu{" "}
+            {MACHINE_CYCLE.washMinutes} dakika yıkama ve{" "}
+            {MACHINE_CYCLE.unloadMinutes} dakika boşaltma payından oluşur.
           </p>
         </header>
 
@@ -185,7 +277,9 @@ export function ReservationBooking({
                 <input
                   className="mt-1 block min-h-11 w-full rounded-md border bg-background px-3 py-2"
                   defaultValue={date}
+                  max={maxDate}
                   name="date"
+                  min={minDate}
                   onChange={(event) =>
                     event.currentTarget.form?.requestSubmit()
                   }
@@ -253,9 +347,9 @@ export function ReservationBooking({
                 {recommendation.machine.name} · {recommendation.machine.code}
                 {" — "}
                 {timeFormatter.format(recommendation.slot.startTime)}–{" "}
-                {timeFormatter.format(recommendation.slot.endTime)}
-                {" · "}
-                {recommendation.machine.durationMinutes} dakika
+                {timeFormatter.format(recommendation.slot.endTime)} ·{" "}
+                {MACHINE_CYCLE.washMinutes} dk yıkama ·{" "}
+                {MACHINE_CYCLE.unloadMinutes} dk boşaltma
               </p>
               <form
                 action={createReservationAction}
@@ -338,55 +432,102 @@ export function ReservationBooking({
               >
                 <Card>
                   <CardHeader>
-                    <CardTitle
-                      className="flex items-center gap-2 text-xl"
-                      id={`machine-${machine.id}`}
-                    >
-                      {machine.type === MachineType.WASHER ? (
-                        <WashingMachine
-                          aria-hidden="true"
-                          className="h-5 w-5 text-primary"
-                        />
-                      ) : (
-                        <Wind
-                          aria-hidden="true"
-                          className="h-5 w-5 text-primary"
-                        />
-                      )}
-                      {machine.name} · {machine.code}
-                    </CardTitle>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <CardTitle
+                        className="flex items-center gap-2 text-xl"
+                        id={`machine-${machine.id}`}
+                      >
+                        {machine.type === MachineType.WASHER ? (
+                          <WashingMachine
+                            aria-hidden="true"
+                            className="h-5 w-5 text-primary"
+                          />
+                        ) : (
+                          <Wind
+                            aria-hidden="true"
+                            className="h-5 w-5 text-primary"
+                          />
+                        )}
+                        {machine.name} · {machine.code}
+                      </CardTitle>
+                      <MachineStatusBadge status={machine.status} />
+                    </div>
                     <p className="text-sm text-muted-foreground">
                       {typeLabels[machine.type]} · {machine.capacityKg} kg ·{" "}
-                      {machine.durationMinutes} dakika
+                      {MACHINE_CYCLE.washMinutes} dk yıkama +{" "}
+                      {MACHINE_CYCLE.unloadMinutes} dk boşaltma
                     </p>
                   </CardHeader>
                   <CardContent>
-                    <ul
-                      aria-label={`${machine.name} saat dilimleri`}
-                      className="grid grid-cols-3 gap-2 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8"
-                    >
-                      {machine.slots.map((slot) => (
-                        <li key={slot.startTime.toISOString()}>
-                          <button
-                            aria-label={`${timeFormatter.format(slot.startTime)}, ${statusLabels[slot.status]}`}
-                            className={`flex min-h-12 w-full flex-col items-center justify-center gap-0.5 rounded-md border px-1 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-70 ${
-                              slot.status === "AVAILABLE"
-                                ? "border-primary/50 bg-background text-foreground hover:bg-accent"
-                                : "border-border bg-muted text-muted-foreground"
-                            }`}
-                            disabled={slot.disabled}
-                            onClick={() => setSelected({ machine, slot })}
-                            type="button"
+                    {machine.status !== "ACTIVE" ? (
+                      <p className="rounded-md border bg-muted/50 p-3 text-sm text-muted-foreground">
+                        Bu makine şu anda randevuya kapalı.
+                      </p>
+                    ) : (
+                      <>
+                        {limitMessageMachineId === machine.id && (
+                          <p
+                            className="mb-3 rounded-md border border-amber-500/60 bg-amber-50 p-3 text-sm text-amber-950 dark:bg-amber-950 dark:text-amber-100"
+                            role="alert"
                           >
-                            <span className="inline-flex items-center gap-1">
-                              {getSlotStatusIcon(slot.status)}
-                              {timeFormatter.format(slot.startTime)}
-                            </span>
-                            <span>{statusLabels[slot.status]}</span>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
+                            Bu makine türü için zaten aktif veya gelecek bir
+                            randevunuz var. Mevcut randevunuz tamamlanana veya
+                            iptal edilene kadar yeni randevu alamazsınız.
+                          </p>
+                        )}
+                        <ul
+                          aria-label={`${machine.name} saat dilimleri`}
+                          className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4"
+                        >
+                          {machine.slots.map((slot) => {
+                            const slotStart = slot.startTime.toISOString();
+                            const isMine = myReservations.some(
+                              (reservation) =>
+                                reservation.machineId === machine.id &&
+                                reservation.startTime === slotStart,
+                            );
+                            const slotKey = `${machine.id}:${slotStart}`;
+                            const isHighlighted =
+                              highlightedSlotKey === slotKey;
+
+                            return (
+                              <li key={slotStart}>
+                                <button
+                                  id={`reservation-slot-${slotKey}`}
+                                  aria-label={`${timeFormatter.format(slot.startTime)} - ${timeFormatter.format(slot.endTime)}, ${MACHINE_CYCLE.unloadMinutes} dk boşaltma, ${statusLabels[slot.status]}${isMine ? ", Benim randevum" : ""}`}
+                                  className={`flex min-h-12 w-full flex-col items-center justify-center gap-0.5 rounded-md border px-1 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-70 ${
+                                    isHighlighted
+                                      ? "animate-pulse border-amber-500 bg-amber-100 text-amber-950 ring-2 ring-amber-400 dark:bg-amber-950 dark:text-amber-100"
+                                      : slot.status === "AVAILABLE"
+                                        ? "border-primary/50 bg-background text-foreground hover:bg-accent"
+                                        : "border-border bg-muted text-muted-foreground"
+                                  }`}
+                                  disabled={slot.disabled}
+                                  onClick={() => handleSlotClick(machine, slot)}
+                                  type="button"
+                                >
+                                  <span className="inline-flex items-center gap-1">
+                                    {getSlotStatusIcon(slot.status)}
+                                    {timeFormatter.format(
+                                      slot.startTime,
+                                    )} - {timeFormatter.format(slot.endTime)} ·{" "}
+                                    {MACHINE_CYCLE.unloadMinutes} dk boşaltma
+                                  </span>
+                                  <span>
+                                    {statusLabels[slot.status]}
+                                    {isMine && (
+                                      <span className="ml-1 font-bold text-primary">
+                                        · Ben
+                                      </span>
+                                    )}
+                                  </span>
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </>
+                    )}
                   </CardContent>
                 </Card>
               </section>
@@ -424,8 +565,12 @@ export function ReservationBooking({
                 {timeFormatter.format(selected.slot.endTime)}
               </dd>
               <dt className="text-muted-foreground">Süre</dt>
-              <dd>{selected.machine.durationMinutes} dakika</dd>
+              <dd>
+                {MACHINE_CYCLE.washMinutes} dk yıkama +{" "}
+                {MACHINE_CYCLE.unloadMinutes} dk boşaltma
+              </dd>
             </dl>
+            <MachineUsageGuide />
             <form
               action={createReservationAction}
               onSubmit={(event) => lockReservationSubmit(event, slotSubmitLock)}

@@ -1,13 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Bell, Check, LoaderCircle } from "lucide-react";
 
 import {
   loadMoreNotificationsAction,
   markAllNotificationsReadAction,
   markNotificationReadAction,
+  removePushSubscriptionAction,
   refreshNotificationsAction,
+  savePushSubscriptionAction,
 } from "@/app/actions/notifications";
 import {
   Dialog,
@@ -30,13 +32,23 @@ function formatCreatedAt(value: string) {
   }).format(new Date(value));
 }
 
-export function NotificationCenter({ snapshot }: { snapshot: Snapshot }) {
+export function NotificationCenter({
+  snapshot,
+  pushPublicKey,
+}: {
+  snapshot: Snapshot;
+  pushPublicKey: string | null;
+}) {
   const [notifications, setNotifications] = useState(snapshot.notifications);
   const [unreadCount, setUnreadCount] = useState(snapshot.unreadCount);
   const [nextCursor, setNextCursor] = useState(snapshot.nextCursor);
   const [isOpen, setIsOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pushSupported, setPushSupported] = useState(false);
+  const [pushEnabled, setPushEnabled] = useState(false);
+  const [pushPending, setPushPending] = useState(false);
+  const [pushMessage, setPushMessage] = useState<string | null>(null);
 
   async function refreshNotifications() {
     setError(null);
@@ -57,6 +69,139 @@ export function NotificationCenter({ snapshot }: { snapshot: Snapshot }) {
       await refreshNotifications();
     }
   }
+
+  useEffect(() => {
+    if (
+      !pushPublicKey ||
+      !("serviceWorker" in navigator) ||
+      !("PushManager" in window) ||
+      !("Notification" in window)
+    ) {
+      return;
+    }
+
+    setPushSupported(true);
+    void navigator.serviceWorker
+      .getRegistration("/")
+      .then(async (registration) => {
+        const subscription = await registration?.pushManager.getSubscription();
+        if (!subscription) return;
+
+        const result = await savePushSubscriptionAction(subscription.toJSON());
+        if (result.success) {
+          setPushEnabled(true);
+        } else {
+          setPushMessage(result.error);
+        }
+      })
+      .catch((caughtError: unknown) => {
+        console.error("Could not sync push subscription.", caughtError);
+        setPushMessage("Telefon bildirimlerinin durumu kontrol edilemedi.");
+      });
+  }, [pushPublicKey]);
+
+  async function enablePushNotifications() {
+    if (!pushPublicKey || !pushSupported) return;
+    setPushPending(true);
+    setPushMessage(null);
+
+    try {
+      const permission =
+        Notification.permission === "default"
+          ? await Notification.requestPermission()
+          : Notification.permission;
+
+      if (permission !== "granted") {
+        setPushMessage(
+          permission === "denied"
+            ? "Bildirim izni kapalı. Telefon tarayıcısının site ayarlarından izin verin."
+            : "Bildirim izni verilmedi.",
+        );
+        return;
+      }
+
+      const registration = await navigator.serviceWorker.register("/sw.js");
+      await navigator.serviceWorker.ready;
+      const applicationServerKey = Uint8Array.from(
+        window
+          .atob(
+            pushPublicKey
+              .replace(/-/g, "+")
+              .replace(/_/g, "/")
+              .padEnd(Math.ceil(pushPublicKey.length / 4) * 4, "="),
+          )
+          .split("")
+          .map((character) => character.charCodeAt(0)),
+      );
+      const subscription =
+        (await registration.pushManager.getSubscription()) ??
+        (await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey,
+        }));
+      const result = await savePushSubscriptionAction(subscription.toJSON());
+      if (!result.success) {
+        setPushMessage(result.error);
+        return;
+      }
+
+      setPushEnabled(true);
+      setPushMessage("Telefon bildirimleri açıldı.");
+    } catch (caughtError) {
+      console.error("Could not enable push notifications.", caughtError);
+      setPushMessage(
+        "Telefon bildirimleri açılamadı. HTTPS bağlantısını ve VAPID ayarlarını kontrol edin.",
+      );
+    } finally {
+      setPushPending(false);
+    }
+  }
+
+  async function disablePushNotifications() {
+    setPushPending(true);
+    setPushMessage(null);
+    try {
+      const registration = await navigator.serviceWorker.getRegistration("/");
+      const subscription = await registration?.pushManager.getSubscription();
+      if (subscription) {
+        const result = await removePushSubscriptionAction(
+          subscription.endpoint,
+        );
+        if (!result.success) {
+          setPushMessage(result.error);
+          return;
+        }
+        await subscription.unsubscribe();
+      }
+
+      setPushEnabled(false);
+      setPushMessage("Telefon bildirimleri kapatıldı.");
+    } catch (caughtError) {
+      console.error("Could not disable push notifications.", caughtError);
+      setPushMessage("Telefon bildirimleri kapatılamadı. Tekrar deneyin.");
+    } finally {
+      setPushPending(false);
+    }
+  }
+
+  useEffect(() => {
+    const intervalId = window.setInterval(() => {
+      void refreshNotifications();
+    }, 60_000);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void refreshNotifications();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, []);
 
   async function markAsRead(notification: NotificationItem) {
     setPending(true);
@@ -166,6 +311,43 @@ export function NotificationCenter({ snapshot }: { snapshot: Snapshot }) {
             <DialogDescription>
               {unreadCount} okunmamış bildiriminiz var.
             </DialogDescription>
+            <div className="mt-4">
+              <Button
+                disabled={
+                  pushPending ||
+                  (!pushEnabled && (!pushPublicKey || !pushSupported))
+                }
+                onClick={() =>
+                  void (pushEnabled
+                    ? disablePushNotifications()
+                    : enablePushNotifications())
+                }
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                {pushPending
+                  ? "İşleniyor..."
+                  : pushEnabled
+                    ? "Telefon bildirimlerini kapat"
+                    : "Telefon bildirimlerini aç"}
+              </Button>
+              {!pushPublicKey && (
+                <p className="mt-2 text-sm text-muted-foreground">
+                  Push anahtarları sunucuda yapılandırılmamış.
+                </p>
+              )}
+              {pushPublicKey && !pushSupported && (
+                <p className="mt-2 text-sm text-muted-foreground">
+                  Bu tarayıcı push bildirimlerini desteklemiyor.
+                </p>
+              )}
+              {pushMessage && (
+                <p aria-live="polite" className="mt-2 text-sm" role="status">
+                  {pushMessage}
+                </p>
+              )}
+            </div>
           </DialogHeader>
           {error && (
             <p

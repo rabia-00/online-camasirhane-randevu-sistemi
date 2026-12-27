@@ -41,10 +41,11 @@ export function RegisterForm() {
       </label>
 
       <label className="block text-sm font-medium text-foreground">
-        Parola (en az 10 karakter)
+        Parola (en az 4 karakter)
         <input
           autoComplete="new-password"
           className="mt-1.5 w-full rounded-md border border-input bg-background px-3 py-2.5 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          minLength={4}
           name="password"
           required
           type="password"
@@ -80,12 +81,8 @@ export function RegisterForm() {
         </p>
       )}
 
-      <Button
-        className="w-full"
-        disabled={isPending}
-        type="submit"
-      >
-        {isPending ? "Kayıt oluşturuluyor..." : "Sakin hesabı oluştur"}
+      <Button className="w-full" disabled={isPending} type="submit">
+        {isPending ? "Kayıt oluşturuluyor..." : "Kayıt oluştur"}
       </Button>
 
       <p className="text-center text-sm text-muted-foreground">
@@ -98,8 +95,7 @@ export function RegisterForm() {
         </Link>
       </p>
       <p className="text-center text-xs text-muted-foreground">
-        Kayıtlar sakin rolüyle oluşturulur. Yönetici erişimi yalnızca yetkili
-        hesaplara verilir.
+        Yönetici erişimi yalnızca yetkili hesaplara verilir.
       </p>
     </form>
   );

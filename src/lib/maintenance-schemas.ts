@@ -32,7 +32,6 @@ export type MaintenanceReportRequest = z.infer<typeof maintenanceReportSchema>;
 export type MaintenanceActionState = {
   error?: string;
   success?: string;
-  relocatedReservations?: number;
   cancelledReservations?: number;
 };
 
