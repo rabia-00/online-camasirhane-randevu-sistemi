@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, randomInt, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { MachineType, PrismaClient, Role } from "@prisma/client";
@@ -123,23 +123,6 @@ function request(machineId: string, date: string, slotIndex: number) {
   return reservationRequestSchema.parse({ machineId, date, startTime });
 }
 
-async function uniqueCheckInCode() {
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const code = randomInt(0, 1_000_000).toString().padStart(6, "0");
-    const existing = await prisma.reservation.findUnique({
-      where: { checkInCode: code },
-      select: { id: true },
-    });
-    if (!existing) return code;
-  }
-
-  throw new Error("Could not generate an available integration-test code.");
-}
-
-function uniqueVerificationCode() {
-  return `KYK-CH-${randomUUID().replace(/-/g, "").slice(0, 12).toUpperCase()}`;
-}
-
 test("enforces the rate limit window atomically and resets expired windows", async (t) => {
   const scope = `phase14:test:${randomUUID()}`;
   const identifier = randomUUID();
@@ -224,8 +207,6 @@ test("database rejects a direct reservation inside an occupied 70-minute block",
         machineId: fixtures.washers[0].id,
         startTime,
         endTime: new Date(startTime.getTime() + 60 * 60_000),
-        checkInCode: await uniqueCheckInCode(),
-        verificationCode: uniqueVerificationCode(),
       },
     }),
     (error: unknown) =>
@@ -300,8 +281,6 @@ test("applies separate monthly quotas to washers and dryers and excludes cancell
             startTime,
             endTime: new Date(startTime.getTime() + 60 * 60_000),
             status: "COMPLETED",
-            checkInCode: await uniqueCheckInCode(),
-            verificationCode: uniqueVerificationCode(),
           },
           select: { id: true },
         }),
@@ -451,27 +430,17 @@ test("creates unique six-digit codes and checks in only with the right code in t
   assert.equal(second.success, true);
   if (!first.success || !second.success) return;
 
-  const [reservation, otherReservation] = await Promise.all([
-    prisma.reservation.findUniqueOrThrow({
-      where: { id: first.reservationId },
-      select: { startTime: true, checkInCode: true },
-    }),
-    prisma.reservation.findUniqueOrThrow({
-      where: { id: second.reservationId },
-      select: { checkInCode: true },
-    }),
-  ]);
-  assert.match(reservation.checkInCode, /^\d{6}$/);
-  assert.notEqual(reservation.checkInCode, otherReservation.checkInCode);
+  const reservation = await prisma.reservation.findUniqueOrThrow({
+    where: { id: first.reservationId },
+    select: { startTime: true },
+  });
 
   const beforeStart = new Date(reservation.startTime.getTime() - 1);
-  const checkInStart = reservation.startTime;
   const graceBoundary = new Date(reservation.startTime.getTime() + 15 * 60_000);
   assert.deepEqual(
     await checkInReservation(
       fixtures.users[0].id,
       first.reservationId,
-      reservation.checkInCode,
       beforeStart,
     ),
     { success: false, reason: "CHECK_IN_WINDOW_NOT_OPEN" },
@@ -480,16 +449,6 @@ test("creates unique six-digit codes and checks in only with the right code in t
     await checkInReservation(
       fixtures.users[0].id,
       first.reservationId,
-      "000000",
-      checkInStart,
-    ),
-    { success: false, reason: "INVALID_CONFIRMATION_CODE" },
-  );
-  assert.deepEqual(
-    await checkInReservation(
-      fixtures.users[0].id,
-      first.reservationId,
-      reservation.checkInCode,
       graceBoundary,
     ),
     { success: true },
@@ -498,7 +457,6 @@ test("creates unique six-digit codes and checks in only with the right code in t
     await checkInReservation(
       fixtures.users[0].id,
       first.reservationId,
-      reservation.checkInCode,
       graceBoundary,
     ),
     { success: false, reason: "ALREADY_CHECKED_IN" },

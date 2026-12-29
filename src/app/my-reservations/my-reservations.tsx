@@ -20,8 +20,6 @@ type ReservationItem = {
   startTime: Date;
   endTime: Date;
   status: ReservationStatus;
-  checkInCode: string;
-  verificationCode: string;
   swapCount: number;
   checkedInAt: Date | null;
   maintenanceNotice: string | null;
@@ -98,7 +96,7 @@ function CheckInSubmitButton() {
   const { pending } = useFormStatus();
   return (
     <Button disabled={pending} type="submit">
-      {pending ? "Check-in yapılıyor..." : "Randevuyu Başlat (Check-in)"}
+      {pending ? "Başlatılıyor..." : "Randevuyu Başlat"}
     </Button>
   );
 }
@@ -188,36 +186,9 @@ function ReservationCard({
         )}
         {["CONFIRMED", "REASSIGNED_FAULT", "SWAPPED"].includes(
           reservation.status,
-        ) && (
-          <p className="mt-3 text-sm">
-            Check-in kodunuz:{" "}
-            <span className="font-bold tabular-nums tracking-widest">
-              {reservation.checkInCode}
-            </span>
-          </p>
-        )}
-        {["CONFIRMED", "REASSIGNED_FAULT", "SWAPPED"].includes(
-          reservation.status,
-        ) &&
-          currentTime <= endTime.getTime() + MACHINE_CYCLE.unloadMinutes * 60_000 && (
-            <div className="mt-3 rounded-md border p-3">
-              <p className="text-sm">
-                Doğrulama fişi:{" "}
-                <span className="font-bold tracking-widest">
-                  {reservation.verificationCode}
-                </span>
-              </p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                Bu kod çamaşırhanede randevunun sana ait olduğunu doğrulamak
-                için tekil fiştir; iptal veya takas durumunda yenilenir.
-              </p>
-            </div>
-          )}
-        {["CONFIRMED", "REASSIGNED_FAULT", "SWAPPED"].includes(
-          reservation.status,
         ) && reservation.checkedInAt && (
           <p className="mt-3 text-sm font-medium text-primary">
-            Check-in tamamlandı
+            Randevu başladı
           </p>
         )}
         {["CONFIRMED", "REASSIGNED_FAULT", "SWAPPED"].includes(
@@ -225,26 +196,12 @@ function ReservationCard({
         ) &&
           !reservation.checkedInAt &&
           checkInWindowOpen && (
-            <form action={checkInReservationAction} className="mt-4 space-y-3">
+            <form action={checkInReservationAction} className="mt-4">
               <input
                 name="reservationId"
                 type="hidden"
                 value={reservation.id}
               />
-              <label className="block text-sm font-medium">
-                6 haneli onay kodu
-                <input
-                  autoComplete="off"
-                  className="mt-1 block min-h-11 w-full max-w-48 rounded-md border bg-background px-3 py-2 tracking-widest"
-                  inputMode="numeric"
-                  maxLength={6}
-                  minLength={6}
-                  name="confirmationCode"
-                  pattern="[0-9]{6}"
-                  required
-                  type="text"
-                />
-              </label>
               <CheckInSubmitButton />
             </form>
           )}

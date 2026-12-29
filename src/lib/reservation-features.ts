@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
 
 import { MACHINE_CYCLE } from "@/lib/machine-cycle";
@@ -25,22 +24,6 @@ async function recordDeniedAccess(
       result: "FORBIDDEN",
     },
   });
-}
-
-async function newVerificationCode(
-  transaction: Prisma.TransactionClient,
-  reserved: ReadonlySet<string> = new Set(),
-) {
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const code = `KYK-CH-${randomBytes(6).toString("hex").toUpperCase()}`;
-    if (reserved.has(code)) continue;
-    const used = await transaction.reservation.findUnique({
-      where: { verificationCode: code },
-      select: { id: true },
-    });
-    if (!used) return code;
-  }
-  throw new Error("Benzersiz randevu doğrulama kodu üretilemedi.");
 }
 
 async function residentIsActive(
@@ -252,7 +235,6 @@ export async function reportReservationFault(
         where: { id: reservation.id },
         data: {
           status: "CANCELLED_FAULT",
-          verificationCode: await newVerificationCode(transaction),
           maintenanceNotice:
             "Makine arızası nedeniyle randevu iptal edildi; aylık hakkınız iade edildi.",
         },
@@ -339,7 +321,6 @@ export async function moveFaultReservation(
       data: {
         machineId,
         status: "REASSIGNED_FAULT",
-        verificationCode: await newVerificationCode(transaction),
         maintenanceNotice: `Arızalı makine yerine ${replacement.name} (${replacement.code}) atandı.`,
       },
     });
@@ -608,18 +589,12 @@ export async function respondToSwapRequest(
       return { success: false as const, reason: "SWAP_NOT_ALLOWED" as const };
     }
 
-    const firstCode = await newVerificationCode(transaction);
-    const secondCode = await newVerificationCode(
-      transaction,
-      new Set([firstCode]),
-    );
     await transaction.reservation.update({
       where: { id: first.id },
       data: {
         userId: second.userId,
         status: "SWAPPED",
         swapCount: { increment: 1 },
-        verificationCode: firstCode,
       },
     });
     await transaction.reservation.update({
@@ -628,7 +603,6 @@ export async function respondToSwapRequest(
         userId: first.userId,
         status: "SWAPPED",
         swapCount: { increment: 1 },
-        verificationCode: secondCode,
       },
     });
     await transaction.swapRequest.update({

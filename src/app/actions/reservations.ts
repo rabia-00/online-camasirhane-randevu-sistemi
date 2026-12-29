@@ -8,7 +8,6 @@ import { auth } from "@/auth";
 import { invalidateAdminDashboardData } from "@/lib/admin-analytics";
 import { consumeUserAndIpRateLimit, getClientIp } from "@/lib/rate-limit";
 import {
-  checkInRequestSchema,
   reservationRequestSchema,
 } from "@/lib/reservation-schemas";
 import {
@@ -123,11 +122,8 @@ export async function checkInReservationAction(formData: FormData) {
     redirect("/login");
   }
 
-  const parsed = checkInRequestSchema.safeParse({
-    reservationId: formData.get("reservationId"),
-    confirmationCode: formData.get("confirmationCode"),
-  });
-  if (!parsed.success) {
+  const reservationId = formData.get("reservationId");
+  if (typeof reservationId !== "string" || !reservationId.trim()) {
     redirect("/my-reservations?result=invalid-check-in");
   }
 
@@ -145,8 +141,7 @@ export async function checkInReservationAction(formData: FormData) {
 
   const result = await checkInReservation(
     session.user.id,
-    parsed.data.reservationId,
-    parsed.data.confirmationCode,
+    reservationId,
   );
   if (!result.success) {
     redirect(`/my-reservations?result=${result.reason}`);

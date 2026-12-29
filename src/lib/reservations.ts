@@ -1,5 +1,3 @@
-import { randomBytes, randomInt, timingSafeEqual } from "node:crypto";
-
 import { Prisma } from "@prisma/client";
 
 import {
@@ -36,7 +34,6 @@ export type CheckInFailure =
   | "RESERVATION_NOT_CHECK_INABLE"
   | "CHECK_IN_WINDOW_NOT_OPEN"
   | "CHECK_IN_WINDOW_CLOSED"
-  | "INVALID_CONFIRMATION_CODE"
   | "ALREADY_CHECKED_IN"
   | "ACCOUNT_UNAUTHORIZED";
 
@@ -65,7 +62,6 @@ const UNLOAD_MILLISECONDS = MACHINE_CYCLE.unloadMinutes * 60_000;
 const BLOCK_MILLISECONDS = MACHINE_BLOCK_MINUTES * 60_000;
 const MACHINE_SLOT_CONSTRAINT = "Reservation_machine_70_minute_slot_exclusion";
 const SLOT_MILLISECONDS = LAUNDRY_SCHEDULE.slotIntervalMinutes * 60_000;
-const CHECK_IN_CODE_ATTEMPTS = 5;
 const NO_SHOW_BATCH_SIZE = 500;
 
 async function recordDeniedAccess(
@@ -85,48 +81,6 @@ async function recordDeniedAccess(
       result: "FORBIDDEN",
     },
   });
-}
-
-async function generateCheckInCode(transaction: Prisma.TransactionClient) {
-  for (let attempt = 0; attempt < CHECK_IN_CODE_ATTEMPTS; attempt += 1) {
-    const code = randomInt(0, 1_000_000).toString().padStart(6, "0");
-    const existing = await transaction.reservation.findUnique({
-      where: { checkInCode: code },
-      select: { id: true },
-    });
-    if (!existing) {
-      return code;
-    }
-  }
-
-  throw new Error("Could not generate an available reservation check-in code.");
-}
-
-async function generateVerificationCode(transaction: Prisma.TransactionClient) {
-  for (let attempt = 0; attempt < CHECK_IN_CODE_ATTEMPTS; attempt += 1) {
-    const code = `KYK-CH-${randomBytes(6).toString("hex").toUpperCase()}`;
-    const existing = await transaction.reservation.findUnique({
-      where: { verificationCode: code },
-      select: { id: true },
-    });
-    if (!existing) return code;
-  }
-  throw new Error("Could not generate an available reservation verification code.");
-}
-
-function isCheckInCodeConflict(error: unknown) {
-  if (
-    !(error instanceof Prisma.PrismaClientKnownRequestError) ||
-    error.code !== "P2002"
-  ) {
-    return false;
-  }
-
-  const target = error.meta?.target;
-  return Array.isArray(target)
-    ? target.includes("checkInCode") || target.includes("verificationCode")
-    : typeof target === "string" &&
-        (target.includes("checkInCode") || target.includes("verificationCode"));
 }
 
 function isMachineSlotConflict(error: unknown) {
@@ -349,8 +303,6 @@ export async function createReservation(
             machineId: machine.id,
             startTime,
             endTime,
-            checkInCode: await generateCheckInCode(transaction),
-            verificationCode: await generateVerificationCode(transaction),
           },
           select: { id: true },
         });
@@ -376,9 +328,6 @@ export async function createReservation(
       if (isMachineSlotConflict(error)) {
         return { success: false, reason: "MACHINE_CONFLICT" };
       }
-      if (isCheckInCodeConflict(error) && attempt < 2) {
-        continue;
-      }
       throw error;
     }
   }
@@ -389,7 +338,6 @@ export async function createReservation(
 export async function checkInReservation(
   userId: string,
   reservationId: string,
-  confirmationCode: string,
   now = new Date(),
 ): Promise<CheckInResult> {
   return prisma.$transaction(async (transaction) => {
@@ -427,7 +375,6 @@ export async function checkInReservation(
         id: true,
         startTime: true,
         status: true,
-        checkInCode: true,
         checkedInAt: true,
       },
     });
@@ -446,15 +393,6 @@ export async function checkInReservation(
     }
     if (!canCheckInReservation(reservation.startTime, now)) {
       return { success: false, reason: "CHECK_IN_WINDOW_CLOSED" };
-    }
-
-    const storedCode = Buffer.from(reservation.checkInCode, "utf8");
-    const submittedCode = Buffer.from(confirmationCode, "utf8");
-    if (
-      storedCode.length !== submittedCode.length ||
-      !timingSafeEqual(storedCode, submittedCode)
-    ) {
-      return { success: false, reason: "INVALID_CONFIRMATION_CODE" };
     }
 
     await transaction.reservation.update({

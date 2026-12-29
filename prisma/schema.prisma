@@ -190,8 +190,6 @@ model Reservation {
   startTime         DateTime
   endTime           DateTime
   status            ReservationStatus @default(CONFIRMED)
-  checkInCode       String            @unique @db.VarChar(6)
-  verificationCode  String            @unique
   swapCount         Int               @default(0)
   checkedInAt       DateTime?
   maintenanceNotice String?
